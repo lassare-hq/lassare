@@ -1,0 +1,36 @@
+# Portal Backend Dependencies
+# Python 3.11+
+
+# FastAPI framework
+fastapi==0.109.0
+uvicorn[standard]==0.27.0
+pydantic==2.5.3
+pydantic-settings==2.1.0
+email-validator==2.1.0  # Required for pydantic EmailStr
+
+# AWS SDK and Lambda integration
+boto3==1.34.34
+aws-lambda-powertools==3.7.0  # v3 supports pydantic 2.x
+
+# JWT authentication (Cognito RS256 tokens)
+python-jose[cryptography]==3.3.0
+cryptography==42.0.2
+requests==2.31.0  # Used by auth.py to fetch Cognito JWKS
+
+# HTTP client for webhook delivery and external API calls
+httpx==0.26.0
+
+# Lassare Python SDK for test flow validation
+../../sdk/python
+
+# Slack SDK for OAuth-based notifications
+slack-sdk==3.33.4
+
+# Web Push notifications
+pywebpush==1.14.1
+
+# API key hashing (bcrypt for secure key storage)
+bcrypt==4.2.1
+
+# DNS resolution for custom domain verification
+dnspython==2.6.1

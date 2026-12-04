@@ -1,0 +1,116 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Lassare Gateway WebSocket Lambda Functions
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 256
+    Runtime: python3.11
+    Architectures:
+      - x86_64
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        DYNAMODB_TABLE: lassare-main-dev
+        PORTAL_TABLE_NAME: lassare-portal-dev
+        ENVIRONMENT: dev
+        LOG_LEVEL: INFO
+
+Resources:
+  # WebSocket $connect handler - authenticates connections
+  LassareWebSocketConnect:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-gateway-websocket-connect-dev
+      Description: WebSocket $connect route handler - authenticates API key and stores connection
+      CodeUri: .
+      Handler: src.lambdas.websocket_connect.handler
+      Policies:
+        # Gateway's own table (store connection records)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for API key validation
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+  # WebSocket $disconnect handler - cleans up connection records
+  LassareWebSocketDisconnect:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-gateway-websocket-disconnect-dev
+      Description: WebSocket $disconnect route handler - cleans up connection records
+      CodeUri: .
+      Handler: src.lambdas.websocket_disconnect.handler
+      Policies:
+        # Gateway's own table (delete connection records)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+  # WebSocket $default handler - processes messages (pause_for_human, ask, etc.)
+  LassareWebSocketDefault:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-gateway-websocket-default-dev
+      Description: WebSocket $default route handler - processes pause_for_human, ask, get_status messages
+      CodeUri: .
+      Handler: src.lambdas.websocket_default.handler
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        # Gateway's own table (create/update requests)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for policy resolution and API key validation
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+        # API Gateway Management API for pushing responses back to WebSocket clients
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:*/dev/POST/@connections/*
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+Outputs:
+  LassareWebSocketConnectArn:
+    Description: WebSocket Connect Handler Lambda Function ARN
+    Value: !GetAtt LassareWebSocketConnect.Arn
+
+  LassareWebSocketDisconnectArn:
+    Description: WebSocket Disconnect Handler Lambda Function ARN
+    Value: !GetAtt LassareWebSocketDisconnect.Arn
+
+  LassareWebSocketDefaultArn:
+    Description: WebSocket Default Handler Lambda Function ARN
+    Value: !GetAtt LassareWebSocketDefault.Arn

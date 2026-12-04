@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lassare - {title}</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+            background-color: #f5f5f5;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 600px;
+            width: 100%;
+        }
+
+        /* Header with brand gradient */
+        .header {
+            background: linear-gradient(90deg, #D64025 0%, #B8351E 100%);
+            color: white;
+            padding: 40px 30px;
+            text-align: center;
+            border-radius: 8px 8px 0 0;
+        }
+
+        .header.error {
+            background: linear-gradient(90deg, #EF4444 0%, #DC2626 100%);
+        }
+
+        .header.warning {
+            background: linear-gradient(90deg, #F59E0B 0%, #D97706 100%);
+        }
+
+        .header.info {
+            background: linear-gradient(90deg, #D64025 0%, #B8351E 100%);
+        }
+
+        .logo {
+            max-width: 200px;
+            height: auto;
+            margin-bottom: 20px;
+        }
+
+        .header h1 {
+            margin: 0;
+            font-size: 24px;
+            font-weight: 500;
+        }
+
+        /* Content area */
+        .content {
+            background: #ffffff;
+            padding: 40px 30px;
+            border: 1px solid #e8e8e8;
+            border-top: none;
+            border-bottom: none;
+            text-align: center;
+        }
+
+        .icon {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0 auto 24px auto;
+            font-size: 40px;
+        }
+
+        .icon.error {
+            background: rgba(239, 68, 68, 0.12);
+            color: #EF4444;
+        }
+
+        .icon.warning {
+            background: rgba(245, 158, 11, 0.12);
+            color: #F59E0B;
+        }
+
+        .icon.info {
+            background: rgba(59, 130, 246, 0.12);
+            color: #3B82F6;
+        }
+
+        .message {
+            font-size: 18px;
+            color: #262626;
+            margin-bottom: 16px;
+            line-height: 1.5;
+        }
+
+        .details {
+            font-size: 14px;
+            color: #718096;
+            margin-bottom: 24px;
+            line-height: 1.6;
+        }
+
+        .details code {
+            background: #f0f0f0;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: 'Courier New', monospace;
+            font-size: 13px;
+        }
+
+        .info-box {
+            background: #f0f5ff;
+            border-left: 4px solid #1890ff;
+            padding: 16px 20px;
+            margin: 20px 0;
+            border-radius: 4px;
+            text-align: left;
+        }
+
+        .info-box p {
+            margin: 0;
+            font-size: 14px;
+            color: #4a5568;
+        }
+
+        .button {
+            display: inline-block;
+            padding: 14px 32px;
+            background: linear-gradient(90deg, #D64025 0%, #B8351E 100%);
+            color: white;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: 600;
+            font-size: 16px;
+            transition: all 0.3s ease;
+        }
+
+        .button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 16px rgba(0, 0, 0, 0.3);
+        }
+
+        /* Footer */
+        .footer {
+            background: #fafafa;
+            text-align: center;
+            padding: 30px;
+            border: 1px solid #e8e8e8;
+            border-top: none;
+            border-radius: 0 0 8px 8px;
+            color: #8c8c8c;
+            font-size: 12px;
+        }
+
+        .footer a {
+            color: #1890ff;
+            text-decoration: none;
+        }
+
+        .footer a:hover {
+            text-decoration: underline;
+        }
+
+        @media (max-width: 600px) {
+            .header h1 {
+                font-size: 20px;
+            }
+
+            .header {
+                padding: 30px 20px;
+            }
+
+            .content {
+                padding: 30px 20px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header {header_class}">
+            <img src="https://assets-dev.lassare.com/logos/lassare-wordmark-white-nopadding-1200w.png" alt="Lassare" class="logo" />
+            <h1>{title}</h1>
+        </div>
+
+        <div class="content">
+            <div class="icon {icon_class}">{icon}</div>
+            <p class="message">{message}</p>
+            <p class="details">{details}</p>
+
+            {info_box}
+
+            {action_button}
+        </div>
+
+        <div class="footer">
+            <p style="margin: 0 0 10px 0; font-weight: 500;">Lassare</p>
+            <p style="margin: 0;">Human Approval for AI Agents</p>
+            <p style="margin: 10px 0 0 0;">
+                <a href="https://lassare.com" target="_blank">lassare.com</a>
+            </p>
+        </div>
+    </div>
+</body>
+</html>

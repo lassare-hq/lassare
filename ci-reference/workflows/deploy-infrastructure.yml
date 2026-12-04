@@ -1,0 +1,260 @@
+name: Deploy Infrastructure (Terraform)
+
+# Deploys Terraform infrastructure changes for Portal
+# Runs on infrastructure/** changes or manual trigger
+
+on:
+  # Manual trigger with environment selection
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: dev
+      auto_approve:
+        description: 'Auto-approve Terraform apply (skip manual approval)'
+        required: false
+        type: boolean
+        default: false
+
+  # Auto-trigger on Portal infrastructure changes
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'portal/infrastructure/**'
+      - '.github/workflows/deploy-infrastructure.yml'
+
+env:
+  AWS_REGION: us-east-1
+  TF_VERSION: '1.10.0'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    environment: ${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+    outputs:
+      plan_exitcode: ${{ steps.plan.outputs.exitcode }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Determine environment
+        id: env
+        run: |
+          # Use input environment if workflow_dispatch, otherwise default to dev
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          else
+            ENVIRONMENT="dev"
+          fi
+          echo "environment=$ENVIRONMENT" >> $GITHUB_OUTPUT
+          echo "Deploying to environment: $ENVIRONMENT"
+
+      - name: Terraform Init
+        working-directory: portal/infrastructure
+        run: |
+          terraform init \
+            -backend-config="key=portal/${{ steps.env.outputs.environment }}/terraform.tfstate" \
+            -reconfigure
+
+      - name: Terraform Validate
+        working-directory: portal/infrastructure
+        run: terraform validate
+
+      - name: Get Amplify Basic Auth Credentials
+        id: basic_auth
+        run: |
+          # Fetch basic auth credentials from Secrets Manager for dev Amplify apps
+          CREDS=$(aws secretsmanager get-secret-value \
+            --secret-id "lassare/${{ steps.env.outputs.environment }}/amplify-basic-auth" \
+            --query 'SecretString' --output text 2>/dev/null || echo '{}')
+
+          if [ "$CREDS" != "{}" ]; then
+            USERNAME=$(echo "$CREDS" | jq -r '.username // empty')
+            PASSWORD=$(echo "$CREDS" | jq -r '.password // empty')
+            if [ -n "$USERNAME" ] && [ -n "$PASSWORD" ]; then
+              echo "username=$USERNAME" >> $GITHUB_OUTPUT
+              echo "password=$PASSWORD" >> $GITHUB_OUTPUT
+              echo "enabled=true" >> $GITHUB_OUTPUT
+              echo "✅ Basic auth credentials retrieved from Secrets Manager"
+            else
+              echo "enabled=false" >> $GITHUB_OUTPUT
+              echo "⚠️ Basic auth secret exists but missing username/password"
+            fi
+          else
+            echo "enabled=false" >> $GITHUB_OUTPUT
+            echo "⚠️ No basic auth secret found - Amplify apps will be public"
+          fi
+
+      - name: Terraform Plan
+        id: plan
+        working-directory: portal/infrastructure
+        env:
+          TF_VAR_amplify_basic_auth_enabled: ${{ steps.basic_auth.outputs.enabled }}
+          TF_VAR_amplify_basic_auth_username: ${{ steps.basic_auth.outputs.username }}
+          TF_VAR_amplify_basic_auth_password: ${{ steps.basic_auth.outputs.password }}
+        run: |
+          terraform plan \
+            -var-file="${{ steps.env.outputs.environment }}.tfvars" \
+            -out=tfplan \
+            -detailed-exitcode || echo "exitcode=$?" >> $GITHUB_OUTPUT
+
+      - name: Upload Terraform Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: tfplan-${{ steps.env.outputs.environment }}
+          path: portal/infrastructure/tfplan
+          retention-days: 5
+
+      - name: Comment Plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const plan = fs.readFileSync('portal/infrastructure/tfplan.txt', 'utf8');
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `### Terraform Plan - ${{ steps.env.outputs.environment }}\n\`\`\`terraform\n${plan}\n\`\`\``
+            });
+
+  terraform-apply:
+    name: Terraform Apply
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    # Only run if plan has changes (exitcode 2) or auto-approve is true
+    if: |
+      (needs.terraform-plan.outputs.plan_exitcode == '2') ||
+      (github.event.inputs.auto_approve == 'true')
+    environment:
+      name: ${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Determine environment
+        id: env
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          else
+            ENVIRONMENT="dev"
+          fi
+          echo "environment=$ENVIRONMENT" >> $GITHUB_OUTPUT
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: tfplan-${{ steps.env.outputs.environment }}
+          path: portal/infrastructure
+
+      - name: Terraform Init
+        working-directory: portal/infrastructure
+        run: |
+          terraform init \
+            -backend-config="key=portal/${{ steps.env.outputs.environment }}/terraform.tfstate" \
+            -reconfigure
+
+      - name: Terraform Apply
+        working-directory: portal/infrastructure
+        # Note: Variables are baked into the saved plan from terraform-plan job
+        # Do NOT set TF_VAR_* here - Terraform will error on variable mismatch
+        run: |
+          terraform apply \
+            -auto-approve \
+            tfplan
+
+      - name: Get Infrastructure Outputs
+        id: outputs
+        working-directory: portal/infrastructure
+        run: |
+          echo "api_gateway_url=$(terraform output -raw api_gateway_url)" >> $GITHUB_OUTPUT
+          echo "cognito_user_pool_id=$(terraform output -raw cognito_user_pool_id)" >> $GITHUB_OUTPUT
+          echo "cognito_client_id=$(terraform output -raw cognito_client_id)" >> $GITHUB_OUTPUT
+          echo "admin_user_pool_id=$(terraform output -raw admin_user_pool_id)" >> $GITHUB_OUTPUT
+          echo "admin_client_id=$(terraform output -raw admin_client_id)" >> $GITHUB_OUTPUT
+
+          # Ask Launch Amplify outputs
+          echo "website_ask_app_id=$(terraform output -raw website_ask_amplify_app_id 2>/dev/null || echo '')" >> $GITHUB_OUTPUT
+          echo "portal_ask_app_id=$(terraform output -raw portal_ask_amplify_app_id 2>/dev/null || echo '')" >> $GITHUB_OUTPUT
+
+      - name: Deployment Summary
+        run: |
+          echo "## Infrastructure Deployment - ${{ steps.env.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ Terraform apply completed successfully" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Portal Outputs" >> $GITHUB_STEP_SUMMARY
+          echo "- **API Gateway URL**: ${{ steps.outputs.api_gateway_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Cognito User Pool**: ${{ steps.outputs.cognito_user_pool_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Cognito Client ID**: ${{ steps.outputs.cognito_client_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Admin User Pool**: ${{ steps.outputs.admin_user_pool_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Admin Client ID**: ${{ steps.outputs.admin_client_id }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          # Ask Launch outputs
+          if [ -n "${{ steps.outputs.website_ask_app_id }}" ]; then
+            echo "### Ask Launch" >> $GITHUB_STEP_SUMMARY
+            echo "- **Website-Ask App ID**: ${{ steps.outputs.website_ask_app_id }}" >> $GITHUB_STEP_SUMMARY
+            echo "- **Portal-Ask App ID**: ${{ steps.outputs.portal_ask_app_id }}" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "**Next: Connect GitHub in Amplify Console for each app**" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "### Next Steps" >> $GITHUB_STEP_SUMMARY
+          echo "1. Code deployment will trigger automatically via deploy-portal.yml" >> $GITHUB_STEP_SUMMARY
+          echo "2. Smoke tests will verify deployment" >> $GITHUB_STEP_SUMMARY
+          echo "3. Check CloudWatch logs for any issues" >> $GITHUB_STEP_SUMMARY
+          echo "4. Create admin users via: \`aws cognito-idp admin-create-user --user-pool-id <admin_user_pool_id> --username admin@lassare.com\`" >> $GITHUB_STEP_SUMMARY
+
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "## ❌ Infrastructure Deployment Failed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Check the logs above for error details." >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Common issues:" >> $GITHUB_STEP_SUMMARY
+          echo "- AWS credentials expired or incorrect" >> $GITHUB_STEP_SUMMARY
+          echo "- Resource conflicts (e.g., duplicate names)" >> $GITHUB_STEP_SUMMARY
+          echo "- Missing dependencies (e.g., SES domain not verified)" >> $GITHUB_STEP_SUMMARY
+          echo "- IAM permission issues" >> $GITHUB_STEP_SUMMARY

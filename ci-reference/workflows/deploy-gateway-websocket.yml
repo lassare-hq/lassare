@@ -1,0 +1,407 @@
+name: Deploy Gateway WebSocket
+
+on:
+  # Manual trigger with environment selection
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - production
+      deploy_infrastructure:
+        description: 'Deploy Terraform infrastructure'
+        required: false
+        default: false
+        type: boolean
+
+  # Auto-trigger on push to main branch (WebSocket + imported shared code) - deploys to dev
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'src/lambdas/websocket_*.py'
+      - 'src/utils/websocket_push.py'
+      - 'src/utils/observability.py'
+      # Repositories imported by WebSocket handlers
+      - 'src/repositories/audit_repo.py'
+      - 'src/repositories/company_repo.py'
+      - 'src/repositories/request_repo.py'
+      - 'src/repositories/settings_repo.py'
+      # Services imported by WebSocket handlers
+      - 'src/services/approver_resolver.py'
+      - 'src/services/audit_service.py'
+      - 'src/services/config_service.py'
+      - 'src/services/limit_service.py'
+      - 'src/services/notification_service.py'
+      - 'src/services/policy_resolver.py'
+      - 'src/services/request_service.py'
+      - 'src/services/timeout_service.py'  # Used by _handle_timeout in websocket_default
+      # Models imported by WebSocket handlers
+      - 'src/models/request_model.py'
+      - 'infrastructure/gateway-websocket/**'
+      - '.github/workflows/deploy-gateway-websocket.yml'
+      - 'template-websocket.yaml'
+      - 'requirements.txt'  # Dependencies affect all Lambdas
+
+env:
+  AWS_REGION: us-east-1
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy-lambda:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+
+    env:
+      # Map GitHub environment name to AWS environment suffix
+      # GitHub uses 'production', AWS resources use 'prod'
+      AWS_ENV: ${{ (github.event.inputs.environment == 'production' && 'prod') || github.event.inputs.environment || 'dev' }}
+
+    steps:
+      - name: Set derived environment variables
+        id: env
+        run: |
+          ENV="${{ env.AWS_ENV }}"
+          echo "aws_env=${ENV}" >> $GITHUB_OUTPUT
+
+          # Domain naming: dev → ws-dev.lassare.com, prod → ws.lassare.com
+          if [ "$ENV" = "prod" ]; then
+            echo "ws_domain=ws.lassare.com" >> $GITHUB_OUTPUT
+            echo "s3_bucket=lassare-lambda-deployments-prod" >> $GITHUB_OUTPUT
+          else
+            echo "ws_domain=ws-${ENV}.lassare.com" >> $GITHUB_OUTPUT
+            echo "s3_bucket=lassare-lambda-deployments-${ENV}" >> $GITHUB_OUTPUT
+          fi
+
+          # Lambda function names
+          echo "connect_function=lassare-gateway-websocket-connect-${ENV}" >> $GITHUB_OUTPUT
+          echo "disconnect_function=lassare-gateway-websocket-disconnect-${ENV}" >> $GITHUB_OUTPUT
+          echo "default_function=lassare-gateway-websocket-default-${ENV}" >> $GITHUB_OUTPUT
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Display deployment info
+        run: |
+          echo "🔌 Deploying WebSocket Gateway to: ${{ steps.env.outputs.aws_env }}"
+          echo "Domain: ${{ steps.env.outputs.ws_domain }}"
+          echo "S3 Bucket: ${{ steps.env.outputs.s3_bucket }}"
+          echo "Connect: ${{ steps.env.outputs.connect_function }}"
+          echo "Disconnect: ${{ steps.env.outputs.disconnect_function }}"
+          echo "Default: ${{ steps.env.outputs.default_function }}"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install SAM CLI
+        run: pip install aws-sam-cli
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ github.event.inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build Lambda functions with SAM
+        run: |
+          echo "Building WebSocket Lambda functions with Docker container..."
+          sam build --use-container --template-file template-websocket.yaml --debug 2>&1 | tee sam-build.log
+
+          echo ""
+          echo "✅ SAM build complete"
+          echo ""
+          echo "Functions built:"
+          ls -d .aws-sam/build/*/
+
+      - name: Verify Connect Handler build
+        run: |
+          echo "Checking Connect Handler dependencies..."
+          ls .aws-sam/build/LassareWebSocketConnect/ | grep -E "(bcrypt|boto3)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Package size:"
+          du -sh .aws-sam/build/LassareWebSocketConnect/
+          echo ""
+          echo "Verifying bcrypt .so file:"
+          ls -la .aws-sam/build/LassareWebSocketConnect/bcrypt/*.so || echo "WARNING: bcrypt .so not found"
+
+      - name: Verify Disconnect Handler build
+        run: |
+          echo "Checking Disconnect Handler dependencies..."
+          ls .aws-sam/build/LassareWebSocketDisconnect/ | grep -E "(boto3)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Package size:"
+          du -sh .aws-sam/build/LassareWebSocketDisconnect/
+
+      - name: Verify Default Handler build
+        run: |
+          echo "Checking Default Handler dependencies..."
+          ls .aws-sam/build/LassareWebSocketDefault/ | grep -E "(bcrypt|boto3)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Package size:"
+          du -sh .aws-sam/build/LassareWebSocketDefault/
+
+      - name: Package Connect Handler
+        run: |
+          cd .aws-sam/build/LassareWebSocketConnect
+          zip -r ../../../websocket-connect-deployment.zip . -q
+          echo "Connect package size: $(du -h ../../../websocket-connect-deployment.zip | cut -f1)"
+
+      - name: Package Disconnect Handler
+        run: |
+          cd .aws-sam/build/LassareWebSocketDisconnect
+          zip -r ../../../websocket-disconnect-deployment.zip . -q
+          echo "Disconnect package size: $(du -h ../../../websocket-disconnect-deployment.zip | cut -f1)"
+
+      - name: Package Default Handler
+        run: |
+          cd .aws-sam/build/LassareWebSocketDefault
+          zip -r ../../../websocket-default-deployment.zip . -q
+          echo "Default package size: $(du -h ../../../websocket-default-deployment.zip | cut -f1)"
+
+      - name: Upload packages to S3
+        run: |
+          echo "Uploading WebSocket handlers to S3..."
+          aws s3 cp websocket-connect-deployment.zip s3://${{ steps.env.outputs.s3_bucket }}/websocket/websocket-connect-${{ github.sha }}.zip
+          aws s3 cp websocket-disconnect-deployment.zip s3://${{ steps.env.outputs.s3_bucket }}/websocket/websocket-disconnect-${{ github.sha }}.zip
+          aws s3 cp websocket-default-deployment.zip s3://${{ steps.env.outputs.s3_bucket }}/websocket/websocket-default-${{ github.sha }}.zip
+          echo "✅ All packages uploaded to S3"
+
+      - name: Update Lambda functions
+        run: |
+          # On first deployment to a new environment, Lambda functions may not exist yet
+          # (they get created by Terraform). In that case, this step logs a warning
+          # and the infra job + a re-run will complete the deployment.
+          FAILED=0
+          for PAIR in \
+            "${{ steps.env.outputs.connect_function }}:websocket-connect" \
+            "${{ steps.env.outputs.disconnect_function }}:websocket-disconnect" \
+            "${{ steps.env.outputs.default_function }}:websocket-default"; do
+            FUNC="${PAIR%%:*}"
+            KEY="${PAIR##*:}"
+            echo "Updating ${FUNC}..."
+            if ! aws lambda update-function-code \
+              --function-name "$FUNC" \
+              --s3-bucket "${{ steps.env.outputs.s3_bucket }}" \
+              --s3-key "websocket/${KEY}-${{ github.sha }}.zip" \
+              --region "${{ env.AWS_REGION }}" 2>&1; then
+              echo "⚠️ Failed to update ${FUNC} (may not exist yet — run with deploy_infrastructure=true first)"
+              FAILED=1
+            fi
+          done
+          if [ "$FAILED" = "1" ]; then
+            echo "::warning::Some Lambda functions could not be updated. If this is the first deployment, run again after infrastructure is deployed."
+          fi
+
+      - name: Wait for Lambda updates
+        run: |
+          echo "Waiting for Lambda functions to update..."
+          for FUNC in \
+            "${{ steps.env.outputs.connect_function }}" \
+            "${{ steps.env.outputs.disconnect_function }}" \
+            "${{ steps.env.outputs.default_function }}"; do
+            aws lambda wait function-updated --function-name "$FUNC" 2>/dev/null || true
+          done
+          echo "✅ Lambda update check complete"
+
+  deploy-infrastructure:
+    runs-on: ubuntu-latest
+    # Run on manual dispatch with deploy_infrastructure=true OR on push (auto-detect infra changes)
+    if: ${{ github.event.inputs.deploy_infrastructure == 'true' || github.event_name == 'push' }}
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+    needs: []  # Can run in parallel with lambda deployment
+
+    env:
+      # Map GitHub environment name to AWS environment suffix
+      AWS_ENV: ${{ (github.event.inputs.environment == 'production' && 'prod') || github.event.inputs.environment || 'dev' }}
+
+    steps:
+      - name: Set derived environment variables
+        id: env
+        run: |
+          ENV="${{ env.AWS_ENV }}"
+          echo "aws_env=${ENV}" >> $GITHUB_OUTPUT
+
+          # Domain naming: dev → ws-dev.lassare.com, prod → ws.lassare.com
+          # Portal API: dev → portal-api-dev.lassare.com, prod → portal-api.lassare.com
+          if [ "$ENV" = "prod" ]; then
+            echo "ws_domain=ws.lassare.com" >> $GITHUB_OUTPUT
+            echo "portal_api_url=https://portal-api.lassare.com" >> $GITHUB_OUTPUT
+          else
+            echo "ws_domain=ws-${ENV}.lassare.com" >> $GITHUB_OUTPUT
+            echo "portal_api_url=https://portal-api-${ENV}.lassare.com" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.5'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ github.event.inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Create placeholder Lambda package
+        run: |
+          # Terraform needs a local zip file for initial Lambda creation
+          # The real code is deployed via update-function-code in the deploy-lambda job
+          mkdir -p dist
+          echo 'def handler(event, context): return {"statusCode": 200}' > /tmp/placeholder.py
+          cd /tmp && zip -j $GITHUB_WORKSPACE/dist/gateway-websocket.zip placeholder.py
+
+      - name: Get DynamoDB Table ARNs
+        id: dynamodb
+        run: |
+          ENV="${{ steps.env.outputs.aws_env }}"
+
+          # Gateway main table
+          TABLE_NAME="lassare-main-${ENV}"
+          TABLE_ARN=$(aws dynamodb describe-table --table-name "$TABLE_NAME" --query 'Table.TableArn' --output text)
+          echo "table_name=$TABLE_NAME" >> $GITHUB_OUTPUT
+          echo "table_arn=$TABLE_ARN" >> $GITHUB_OUTPUT
+
+          # Portal table for API key validation
+          PORTAL_TABLE_NAME="lassare-portal-${ENV}"
+          PORTAL_TABLE_ARN=$(aws dynamodb describe-table --table-name "$PORTAL_TABLE_NAME" --query 'Table.TableArn' --output text)
+          echo "portal_table_name=$PORTAL_TABLE_NAME" >> $GITHUB_OUTPUT
+          echo "portal_table_arn=$PORTAL_TABLE_ARN" >> $GITHUB_OUTPUT
+
+      - name: Terraform Init
+        working-directory: infrastructure/gateway-websocket
+        # Separate state per environment to avoid dev/prod resource conflicts
+        # Dev uses the original key (gateway/websocket/terraform.tfstate) for backward compatibility
+        # Prod uses gateway/websocket/prod/terraform.tfstate
+        run: |
+          ENV="${{ steps.env.outputs.aws_env }}"
+          if [ "$ENV" = "dev" ]; then
+            terraform init
+          else
+            terraform init -backend-config="key=gateway/websocket/${ENV}/terraform.tfstate" -reconfigure
+          fi
+
+      - name: Terraform Plan
+        working-directory: infrastructure/gateway-websocket
+        env:
+          TF_VAR_environment: ${{ steps.env.outputs.aws_env }}
+          TF_VAR_dynamodb_table_name: ${{ steps.dynamodb.outputs.table_name }}
+          TF_VAR_dynamodb_table_arn: ${{ steps.dynamodb.outputs.table_arn }}
+          TF_VAR_portal_table_name: ${{ steps.dynamodb.outputs.portal_table_name }}
+          TF_VAR_portal_table_arn: ${{ steps.dynamodb.outputs.portal_table_arn }}
+          TF_VAR_secrets_manager_prefix: lassare/${{ steps.env.outputs.aws_env }}
+          TF_VAR_notification_queue_url: https://sqs.us-east-1.amazonaws.com/123456789012/lassare-notifications-${{ steps.env.outputs.aws_env }}
+          TF_VAR_custom_domain_name: ${{ steps.env.outputs.ws_domain }}
+          TF_VAR_acm_certificate_arn: arn:aws:acm:us-east-1:123456789012:certificate/a4e1b919-c90f-49a2-afd8-32b3f9462b32
+          TF_VAR_hosted_zone_id: Z0805378E9ZZ8A9UBAAU
+          TF_VAR_internal_secret_arn: arn:aws:secretsmanager:us-east-1:123456789012:secret:lassare/${{ steps.env.outputs.aws_env }}/internal-secret
+          TF_VAR_portal_api_url: ${{ steps.env.outputs.portal_api_url }}
+        run: terraform plan -out=tfplan -input=false
+
+      - name: Terraform Apply
+        working-directory: infrastructure/gateway-websocket
+        env:
+          TF_VAR_environment: ${{ steps.env.outputs.aws_env }}
+          TF_VAR_dynamodb_table_name: ${{ steps.dynamodb.outputs.table_name }}
+          TF_VAR_dynamodb_table_arn: ${{ steps.dynamodb.outputs.table_arn }}
+          TF_VAR_portal_table_name: ${{ steps.dynamodb.outputs.portal_table_name }}
+          TF_VAR_portal_table_arn: ${{ steps.dynamodb.outputs.portal_table_arn }}
+          TF_VAR_secrets_manager_prefix: lassare/${{ steps.env.outputs.aws_env }}
+          TF_VAR_notification_queue_url: https://sqs.us-east-1.amazonaws.com/123456789012/lassare-notifications-${{ steps.env.outputs.aws_env }}
+          TF_VAR_custom_domain_name: ${{ steps.env.outputs.ws_domain }}
+          TF_VAR_acm_certificate_arn: arn:aws:acm:us-east-1:123456789012:certificate/a4e1b919-c90f-49a2-afd8-32b3f9462b32
+          TF_VAR_hosted_zone_id: Z0805378E9ZZ8A9UBAAU
+          TF_VAR_internal_secret_arn: arn:aws:secretsmanager:us-east-1:123456789012:secret:lassare/${{ steps.env.outputs.aws_env }}/internal-secret
+          TF_VAR_portal_api_url: ${{ steps.env.outputs.portal_api_url }}
+        run: terraform apply -auto-approve tfplan
+
+  smoke-test:
+    runs-on: ubuntu-latest
+    needs: deploy-lambda
+    environment: ${{ github.event.inputs.environment || 'dev' }}
+
+    env:
+      # Map GitHub environment name to AWS environment suffix
+      AWS_ENV: ${{ (github.event.inputs.environment == 'production' && 'prod') || github.event.inputs.environment || 'dev' }}
+
+    steps:
+      - name: Set WebSocket URL
+        id: env
+        run: |
+          ENV="${{ env.AWS_ENV }}"
+          if [ "$ENV" = "prod" ]; then
+            echo "ws_url=wss://ws.lassare.com" >> $GITHUB_OUTPUT
+          else
+            echo "ws_url=wss://ws-${ENV}.lassare.com" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: pip install websockets pytest
+
+      - name: Run WebSocket smoke test
+        env:
+          WEBSOCKET_URL: ${{ steps.env.outputs.ws_url }}
+          TEST_API_KEY: ${{ secrets.DEV_TEST_API_KEY }}
+        run: |
+          echo "Testing WebSocket connection to ${{ steps.env.outputs.ws_url }}..."
+          python -c "
+          import asyncio
+          import websockets
+          import json
+          import os
+
+          async def test_connection():
+              url = os.environ.get('WEBSOCKET_URL')
+              api_key = os.environ.get('TEST_API_KEY')
+
+              if not api_key:
+                  print('⚠️  TEST_API_KEY not set, skipping connection test')
+                  return
+
+              try:
+                  async with websockets.connect(f'{url}?api_key={api_key}') as ws:
+                      print('✅ WebSocket connection successful')
+
+                      # Send ping
+                      await ws.send(json.dumps({'type': 'ping'}))
+                      response = await asyncio.wait_for(ws.recv(), timeout=5)
+                      pong = json.loads(response)
+
+                      if pong.get('type') == 'pong':
+                          print('✅ Ping-pong successful')
+                      else:
+                          print(f'❌ Unexpected response: {pong}')
+                          exit(1)
+
+              except Exception as e:
+                  print(f'❌ WebSocket test failed: {e}')
+                  exit(1)
+
+          asyncio.run(test_connection())
+          "
+
+      - name: Report deployment success
+        run: |
+          echo "✅ WebSocket Gateway deployment complete!"
+          echo "Environment: ${{ env.AWS_ENV }}"
+          echo "WebSocket URL: ${{ steps.env.outputs.ws_url }}"

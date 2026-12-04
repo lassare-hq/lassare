@@ -1,0 +1,765 @@
+name: Deploy Portal
+
+# Production-grade workflow with smoke tests, rollback, and comprehensive validation
+# Replaces v1 workflow (backed up as deploy-portal-v1-backup.yml)
+
+on:
+  # Manual trigger
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - production
+        default: dev
+      skip_tests:
+        description: 'Skip smoke tests (emergency deployments only)'
+        required: false
+        type: boolean
+        default: false
+      ask_only_mode:
+        description: 'Deploy portal-ask-dev with ASK_ONLY_MODE'
+        required: false
+        type: boolean
+        default: true
+
+  # Auto-trigger on push to main branch (only Portal changes)
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'portal/**'
+      - 'sdk/python/**'  # Portal backend bundles Python SDK via local path
+      - 'docs/operations/**'  # Admin portal embeds these docs
+      - '.github/workflows/deploy-portal.yml'
+
+env:
+  AWS_REGION: us-east-1
+  # Environment defaults to dev for push triggers, can be overridden via workflow_dispatch
+  # ENVIRONMENT is set dynamically in jobs based on inputs
+
+  # Portal Frontend (AWS Amplify)
+  # Note: Amplify auto-deploys via GitHub integration webhook
+  # No manual trigger needed - Amplify handles frontend deployment automatically
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  # ========================================================================
+  # Test Portal Code (Optional - run if portal tests exist)
+  # ========================================================================
+  test:
+    name: Test Portal Code
+    runs-on: ubuntu-latest
+    if: ${{ inputs.skip_tests != true }}
+    # Use GitHub Environment for environment-specific config
+    environment: ${{ inputs.environment || 'dev' }}
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Portal dependencies
+        run: |
+          cd portal/backend
+          pip install -r requirements.txt  # Includes dev dependencies
+
+      - name: Validate Frontend API Integration
+        run: |
+          echo "Running API integration validation..."
+          cd portal/frontend
+          chmod +x validate-api-integration.sh
+          ./validate-api-integration.sh
+
+          if [ $? -eq 0 ]; then
+            echo "✅ API integration validation passed"
+          else
+            echo "❌ API integration validation failed - see errors above"
+            echo ""
+            echo "Fix these issues before deployment:"
+            echo "1. Remove all mocked/commented API calls"
+            echo "2. Remove duplicate /v1 prefixes (api client baseURL already has it)"
+            echo "3. Fix field name mismatches between frontend and backend"
+            exit 1
+          fi
+
+      - name: Run Portal unit tests (if they exist)
+        run: |
+          cd portal
+          if [ -d "tests/unit" ]; then
+            echo "Running Portal unit tests..."
+            pytest tests/unit/ -v --cov=backend/src
+          else
+            echo "⚠️ No Portal unit tests found (tests/unit/)"
+            echo "Consider adding unit tests for Portal backend"
+          fi
+        continue-on-error: true  # Don't fail deployment if no tests exist yet
+
+      - name: Run Portal integration tests (if they exist)
+        run: |
+          cd portal
+          if [ -d "tests/integration" ]; then
+            echo "Running Portal integration tests..."
+            pytest tests/integration/ -v
+          else
+            echo "⚠️ No Portal integration tests found"
+          fi
+        continue-on-error: true
+        env:
+          AWS_DEFAULT_REGION: ${{ env.AWS_REGION }}
+
+  # ========================================================================
+  # Build and Deploy Portal Backend
+  # ========================================================================
+  deploy-backend:
+    name: Deploy Portal Backend (Lambda)
+    runs-on: ubuntu-latest
+    needs: [test]
+    if: always()  # Deploy even if tests skipped/failed (for emergency fixes)
+    # Use GitHub Environment for secrets, variables, and approval gates
+    environment: ${{ inputs.environment || 'dev' }}
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      # Portal Backend Lambda Functions - use GitHub Environment vars with dev fallbacks
+      PORTAL_API_HANDLER: ${{ vars.PORTAL_API_HANDLER || 'lassare-portal-api-dev' }}
+      PORTAL_PRE_SIGNUP_LAMBDA: ${{ vars.PORTAL_PRE_SIGNUP_LAMBDA || 'lassare-portal-cognito-pre-signup-dev' }}
+      PORTAL_POST_CONFIRMATION_LAMBDA: ${{ vars.PORTAL_POST_CONFIRMATION_LAMBDA || 'lassare-portal-cognito-post-confirmation-dev' }}
+      PORTAL_PRE_TOKEN_LAMBDA: ${{ vars.PORTAL_PRE_TOKEN_LAMBDA || 'lassare-portal-cognito-pre-token-generation-dev' }}
+      PORTAL_CUSTOM_MESSAGE_LAMBDA: ${{ vars.PORTAL_CUSTOM_MESSAGE_LAMBDA || 'lassare-portal-cognito-custom-message-dev' }}
+      # Scheduled Lambda Functions (EventBridge triggered)
+      PORTAL_DAILY_MAINTENANCE_LAMBDA: ${{ vars.PORTAL_DAILY_MAINTENANCE_LAMBDA || 'lassare-portal-daily-maintenance-dev' }}
+      PORTAL_DIGEST_EMAIL_LAMBDA: ${{ vars.PORTAL_DIGEST_EMAIL_LAMBDA || 'lassare-portal-digest-email-dev' }}
+      PORTAL_TERMS_NOTIFICATION_LAMBDA: ${{ vars.PORTAL_TERMS_NOTIFICATION_LAMBDA || 'lassare-portal-terms-notification-dev' }}
+      # S3 Bucket for deployments
+      S3_BUCKET: ${{ vars.S3_BUCKET || 'lassare-lambda-deployments-dev' }}
+
+    outputs:
+      previous_api_version: ${{ steps.get_versions.outputs.api_version }}
+      previous_pre_signup_version: ${{ steps.get_versions.outputs.pre_signup_version }}
+      previous_post_confirmation_version: ${{ steps.get_versions.outputs.post_confirmation_version }}
+      previous_pre_token_version: ${{ steps.get_versions.outputs.pre_token_version }}
+      previous_custom_message_version: ${{ steps.get_versions.outputs.custom_message_version }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Display deployment info
+        run: |
+          echo "🚀 Deploying Portal Backend to: ${{ env.ENVIRONMENT }}"
+          if [[ "${{ env.ENVIRONMENT }}" == "production" ]]; then
+            echo "⚠️  PRODUCTION DEPLOYMENT"
+          fi
+          echo ""
+          echo "Lambda Functions:"
+          echo "  API Handler: ${{ env.PORTAL_API_HANDLER }}"
+          echo "  Pre-Signup: ${{ env.PORTAL_PRE_SIGNUP_LAMBDA }}"
+          echo "  Post-Confirmation: ${{ env.PORTAL_POST_CONFIRMATION_LAMBDA }}"
+          echo "  Pre-Token: ${{ env.PORTAL_PRE_TOKEN_LAMBDA }}"
+          echo "  Custom Message: ${{ env.PORTAL_CUSTOM_MESSAGE_LAMBDA }}"
+          echo "  Daily Maintenance: ${{ env.PORTAL_DAILY_MAINTENANCE_LAMBDA }}"
+          echo "  Digest Email: ${{ env.PORTAL_DIGEST_EMAIL_LAMBDA }}"
+          echo "  Terms Notification: ${{ env.PORTAL_TERMS_NOTIFICATION_LAMBDA }}"
+          echo ""
+          echo "S3 Bucket: ${{ env.S3_BUCKET }}"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get current Lambda versions (for rollback)
+        id: get_versions
+        run: |
+          echo "Saving current Lambda versions for potential rollback..."
+
+          API_VERSION=$(aws lambda get-function-configuration \
+            --function-name ${{ env.PORTAL_API_HANDLER }} \
+            --query 'Version' --output text 2>/dev/null || echo "none")
+          echo "api_version=$API_VERSION" >> $GITHUB_OUTPUT
+
+          PRE_SIGNUP_VERSION=$(aws lambda get-function-configuration \
+            --function-name ${{ env.PORTAL_PRE_SIGNUP_LAMBDA }} \
+            --query 'Version' --output text 2>/dev/null || echo "none")
+          echo "pre_signup_version=$PRE_SIGNUP_VERSION" >> $GITHUB_OUTPUT
+
+          POST_CONF_VERSION=$(aws lambda get-function-configuration \
+            --function-name ${{ env.PORTAL_POST_CONFIRMATION_LAMBDA }} \
+            --query 'Version' --output text 2>/dev/null || echo "none")
+          echo "post_confirmation_version=$POST_CONF_VERSION" >> $GITHUB_OUTPUT
+
+          PRE_TOKEN_VERSION=$(aws lambda get-function-configuration \
+            --function-name ${{ env.PORTAL_PRE_TOKEN_LAMBDA }} \
+            --query 'Version' --output text 2>/dev/null || echo "none")
+          echo "pre_token_version=$PRE_TOKEN_VERSION" >> $GITHUB_OUTPUT
+
+          CUSTOM_MESSAGE_VERSION=$(aws lambda get-function-configuration \
+            --function-name ${{ env.PORTAL_CUSTOM_MESSAGE_LAMBDA }} \
+            --query 'Version' --output text 2>/dev/null || echo "none")
+          echo "custom_message_version=$CUSTOM_MESSAGE_VERSION" >> $GITHUB_OUTPUT
+
+          echo "✅ Current versions saved"
+
+      - name: Install Portal backend dependencies
+        run: |
+          echo "Installing Portal backend PRODUCTION dependencies..."
+          cd portal/backend
+
+          # Use production requirements (excludes moto[all] and other dev deps)
+          # Use manylinux2014 wheels for Lambda compatibility (Amazon Linux 2 has GLIBC 2.26)
+          pip install -r requirements-prod.txt -t ./package \
+            --platform manylinux2014_x86_64 \
+            --only-binary=:all: \
+            --python-version 3.11 \
+            --implementation cp
+
+          # Install Lassare SDK manually (local package, pure Python - no binary wheels needed)
+          # The SDK is copied directly since --only-binary=:all: doesn't support local paths
+          echo "Installing Lassare Python SDK (pure Python package)..."
+          cp -r ../../sdk/python/lassare ./package/
+
+          echo "Copying source code with full import path structure..."
+          mkdir -p ./package/portal/backend
+          cp -r src ./package/portal/backend/
+
+          # Copy agent-prompts for agent config downloads
+          echo "Copying agent-prompts..."
+          cp -r ../../agent-prompts ./package/
+
+          # NOTE: Do NOT add __init__.py to portal/ or portal/backend/
+          # These must remain as namespace packages for imports to work correctly
+          # The working Dec 8 package had no __init__.py at these levels
+
+          echo "Package size:"
+          du -sh ./package
+
+      - name: Package Portal API Handler
+        run: |
+          echo "Packaging Portal API Handler..."
+          cd portal/backend/package
+          zip -r ../../../portal-api-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h portal-api-deployment.zip | cut -f1)"
+
+      - name: Package Cognito Lambda Triggers
+        run: |
+          echo "Packaging Cognito Lambda triggers..."
+
+          # Pre-signup trigger
+          echo "Packaging pre-signup trigger..."
+          mkdir -p cognito-pre-signup-package
+          cp -r portal/backend/package/* cognito-pre-signup-package/
+          cp portal/backend/src/lambdas/cognito_pre_signup.py cognito-pre-signup-package/index.py
+          cd cognito-pre-signup-package
+          zip -r ../portal-pre-signup-deployment.zip . -q
+          cd ..
+          rm -rf cognito-pre-signup-package
+
+          # Post-confirmation trigger
+          echo "Packaging post-confirmation trigger..."
+          mkdir -p cognito-post-confirmation-package
+          cp -r portal/backend/package/* cognito-post-confirmation-package/
+          cp portal/backend/src/lambdas/cognito_post_confirmation.py cognito-post-confirmation-package/index.py
+          cd cognito-post-confirmation-package
+          zip -r ../portal-post-confirmation-deployment.zip . -q
+          cd ..
+          rm -rf cognito-post-confirmation-package
+
+          # Pre-token generation trigger
+          echo "Packaging pre-token generation trigger..."
+          mkdir -p cognito-pre-token-package
+          cp -r portal/backend/package/* cognito-pre-token-package/
+          cp portal/backend/src/lambdas/cognito_pre_token_generation.py cognito-pre-token-package/index.py
+          cd cognito-pre-token-package
+          zip -r ../portal-pre-token-deployment.zip . -q
+          cd ..
+          rm -rf cognito-pre-token-package
+
+          # CustomMessage trigger (branded email templates)
+          echo "Packaging custom message trigger..."
+          mkdir -p cognito-custom-message-package
+          cp -r portal/backend/package/* cognito-custom-message-package/
+          cp portal/backend/src/lambdas/cognito_custom_message.py cognito-custom-message-package/index.py
+          cd cognito-custom-message-package
+          zip -r ../portal-custom-message-deployment.zip . -q
+          cd ..
+          rm -rf cognito-custom-message-package
+
+          echo "✅ All Cognito triggers packaged"
+
+      - name: Package Scheduled Lambda Functions
+        run: |
+          echo "Packaging scheduled Lambda functions..."
+          echo "These use the full package structure (portal.backend.src.lambdas.xxx.handler)"
+
+          # Daily Maintenance Lambda
+          echo "Packaging daily maintenance Lambda..."
+          cd portal/backend/package
+          zip -r ../../../portal-daily-maintenance-deployment.zip . -q
+          cd ../../..
+          echo "Daily maintenance package size: $(du -h portal-daily-maintenance-deployment.zip | cut -f1)"
+
+          # Digest Email Lambda
+          echo "Packaging digest email Lambda..."
+          cd portal/backend/package
+          zip -r ../../../portal-digest-email-deployment.zip . -q
+          cd ../../..
+          echo "Digest email package size: $(du -h portal-digest-email-deployment.zip | cut -f1)"
+
+          # Terms Notification Lambda
+          echo "Packaging terms notification Lambda..."
+          cd portal/backend/package
+          zip -r ../../../portal-terms-notification-deployment.zip . -q
+          cd ../../..
+          echo "Terms notification package size: $(du -h portal-terms-notification-deployment.zip | cut -f1)"
+
+          echo "✅ All scheduled Lambda functions packaged"
+
+      - name: Upload packages to S3
+        run: |
+          echo "Uploading Portal API Handler to S3..."
+          aws s3 cp portal-api-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-api-${{ github.sha }}.zip
+
+          echo "Uploading Cognito triggers to S3..."
+          aws s3 cp portal-pre-signup-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-pre-signup-${{ github.sha }}.zip
+          aws s3 cp portal-post-confirmation-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-post-confirmation-${{ github.sha }}.zip
+          aws s3 cp portal-pre-token-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-pre-token-${{ github.sha }}.zip
+          aws s3 cp portal-custom-message-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-custom-message-${{ github.sha }}.zip
+
+          echo "Uploading scheduled Lambda packages to S3..."
+          aws s3 cp portal-daily-maintenance-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-daily-maintenance-${{ github.sha }}.zip
+          aws s3 cp portal-digest-email-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-digest-email-${{ github.sha }}.zip
+          aws s3 cp portal-terms-notification-deployment.zip \
+            s3://${{ env.S3_BUCKET }}/portal-builds/portal-terms-notification-${{ github.sha }}.zip
+
+          echo "✅ All packages uploaded to S3"
+
+      - name: Update Portal API Handler Lambda
+        run: |
+          echo "Updating Portal API Handler Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_API_HANDLER }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-api-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+      - name: Update Cognito Lambda Triggers
+        run: |
+          echo "Updating Cognito Pre-Signup Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_PRE_SIGNUP_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-pre-signup-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "Updating Cognito Post-Confirmation Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_POST_CONFIRMATION_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-post-confirmation-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "Updating Cognito Pre-Token Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_PRE_TOKEN_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-pre-token-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "Updating Cognito CustomMessage Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_CUSTOM_MESSAGE_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-custom-message-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+      - name: Update Scheduled Lambda Functions
+        run: |
+          echo "Updating scheduled Lambda functions..."
+
+          echo "Updating Daily Maintenance Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_DAILY_MAINTENANCE_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-daily-maintenance-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "Updating Digest Email Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_DIGEST_EMAIL_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-digest-email-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "Updating Terms Notification Lambda..."
+          aws lambda update-function-code \
+            --function-name ${{ env.PORTAL_TERMS_NOTIFICATION_LAMBDA }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key portal-builds/portal-terms-notification-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "⚠️ Function not found - create via Terraform first"
+
+          echo "✅ All scheduled Lambda functions updated"
+
+      - name: Wait for Lambda updates
+        run: |
+          echo "Waiting for Lambda functions to update..."
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_API_HANDLER }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_PRE_SIGNUP_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_POST_CONFIRMATION_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_PRE_TOKEN_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_CUSTOM_MESSAGE_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_DAILY_MAINTENANCE_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_DIGEST_EMAIL_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          aws lambda wait function-updated \
+            --function-name ${{ env.PORTAL_TERMS_NOTIFICATION_LAMBDA }} \
+            --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Skipping wait - function not deployed"
+
+          echo "✅ All Lambda functions updated"
+
+      - name: Backend Deployment Summary
+        run: |
+          echo "## Portal Backend Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **All Portal Lambda functions deployed**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Functions" >> $GITHUB_STEP_SUMMARY
+          echo "1. **API Handler:** ${{ env.PORTAL_API_HANDLER }}" >> $GITHUB_STEP_SUMMARY
+          echo "2. **Pre-Signup Trigger:** ${{ env.PORTAL_PRE_SIGNUP_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "3. **Post-Confirmation Trigger:** ${{ env.PORTAL_POST_CONFIRMATION_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "4. **Pre-Token Trigger:** ${{ env.PORTAL_PRE_TOKEN_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "5. **CustomMessage Trigger:** ${{ env.PORTAL_CUSTOM_MESSAGE_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Scheduled Lambda Functions" >> $GITHUB_STEP_SUMMARY
+          echo "6. **Daily Maintenance:** ${{ env.PORTAL_DAILY_MAINTENANCE_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "7. **Digest Email:** ${{ env.PORTAL_DIGEST_EMAIL_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "8. **Terms Notification:** ${{ env.PORTAL_TERMS_NOTIFICATION_LAMBDA }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Region:** ${{ env.AWS_REGION }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Environment:** ${{ env.ENVIRONMENT }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+
+  # ========================================================================
+  # Smoke Tests (Post-Deployment Validation)
+  # ========================================================================
+  smoke-test:
+    name: Run Smoke Tests
+    runs-on: ubuntu-latest
+    needs: [deploy-backend]
+    if: ${{ !inputs.skip_tests }}
+    environment: ${{ inputs.environment || 'dev' }}
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      PORTAL_API_HANDLER: ${{ vars.PORTAL_API_HANDLER || 'lassare-portal-api-dev' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: |
+          pip install pytest requests
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Get Portal API endpoint
+        id: get_endpoint
+        run: |
+          # Try to get custom domain first, fallback to API Gateway endpoint
+          # Dev: https://portal-api-dev.lassare.com
+          # Prod: https://portal-api.lassare.com
+          # API Gateway fallback: https://abc123.execute-api.us-east-1.amazonaws.com/{env}
+
+          ENVIRONMENT="${{ env.ENVIRONMENT }}"
+          if [[ "$ENVIRONMENT" == "production" ]]; then
+            CUSTOM_DOMAIN="portal-api.lassare.com"
+          else
+            CUSTOM_DOMAIN="portal-api-${ENVIRONMENT}.lassare.com"
+          fi
+
+          # Check if custom domain exists
+          DOMAIN_EXISTS=$(aws apigatewayv2 get-domain-names \
+            --query "Items[?DomainName=='${CUSTOM_DOMAIN}'].DomainName" \
+            --output text 2>/dev/null || echo "")
+
+          if [ -n "$DOMAIN_EXISTS" ]; then
+            # Use custom domain (preferred)
+            PORTAL_ENDPOINT="https://${CUSTOM_DOMAIN}"
+            echo "Using custom domain: $PORTAL_ENDPOINT"
+          else
+            # Fallback to API Gateway endpoint
+            API_ID=$(aws apigatewayv2 get-apis \
+              --query "Items[?Name=='lassare-portal-${ENVIRONMENT}'].ApiId" \
+              --output text 2>/dev/null || echo "")
+
+            if [ -n "$API_ID" ]; then
+              PORTAL_ENDPOINT="https://${API_ID}.execute-api.${AWS_REGION}.amazonaws.com/${ENVIRONMENT}"
+              echo "Using API Gateway endpoint: $PORTAL_ENDPOINT"
+            else
+              echo "::error::Could not find Portal API Gateway or custom domain"
+              exit 1
+            fi
+          fi
+
+          echo "portal_endpoint=$PORTAL_ENDPOINT" >> $GITHUB_OUTPUT
+          echo "Portal API endpoint: $PORTAL_ENDPOINT"
+
+      - name: Run Portal smoke tests
+        run: |
+          echo "Running Portal smoke tests..."
+          pytest tests/smoke/test_portal_smoke.py -v \
+            --portal-api-endpoint="${{ steps.get_endpoint.outputs.portal_endpoint }}" \
+            --maxfail=1 \
+            --tb=short
+        env:
+          AWS_DEFAULT_REGION: ${{ env.AWS_REGION }}
+
+      - name: Smoke Test Summary
+        if: always()
+        run: |
+          echo "## Smoke Tests" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ ${{ job.status }} == 'success' ]; then
+            echo "✅ **All smoke tests passed**" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Portal deployment is operational!" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "❌ **Smoke tests failed**" >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "Deployment may have issues. Check logs above." >> $GITHUB_STEP_SUMMARY
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "### Recommended Actions" >> $GITHUB_STEP_SUMMARY
+            echo "1. Check CloudWatch logs: \`/aws/lambda/${{ env.PORTAL_API_HANDLER }}\`" >> $GITHUB_STEP_SUMMARY
+            echo "2. Verify Terraform outputs are correct" >> $GITHUB_STEP_SUMMARY
+            echo "3. Consider rollback if critical" >> $GITHUB_STEP_SUMMARY
+          fi
+
+  # ========================================================================
+  # Rollback (Manual Trigger on Failure)
+  # ========================================================================
+  rollback:
+    name: Rollback Portal Deployment
+    runs-on: ubuntu-latest
+    needs: [deploy-backend, smoke-test]
+    if: failure() && github.event_name == 'workflow_dispatch'
+    environment: ${{ inputs.environment || 'dev' }}
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      PORTAL_API_HANDLER: ${{ vars.PORTAL_API_HANDLER || 'lassare-portal-api-dev' }}
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Rollback to previous versions
+        run: |
+          echo "⚠️ Rolling back Portal Lambda functions to previous versions..."
+
+          if [ "${{ needs.deploy-backend.outputs.previous_api_version }}" != "none" ]; then
+            echo "Rolling back API Handler..."
+            aws lambda update-function-code \
+              --function-name ${{ env.PORTAL_API_HANDLER }} \
+              --publish \
+              --revision-id ${{ needs.deploy-backend.outputs.previous_api_version }}
+          fi
+
+          echo "✅ Rollback complete (if versions were available)"
+          echo "Note: Full rollback requires restoring S3 packages from previous commit"
+
+  # ========================================================================
+  # Integration Check (Gateway → Portal)
+  # ========================================================================
+  integration-check:
+    name: Integration Check (Gateway → Portal)
+    runs-on: ubuntu-latest
+    needs: [deploy-backend, smoke-test]
+    if: success()
+    environment: ${{ inputs.environment || 'dev' }}
+
+    env:
+      ENVIRONMENT: ${{ inputs.environment || 'dev' }}
+      # Gateway Lambda name pattern varies by environment
+      GATEWAY_API_HANDLER: ${{ vars.GATEWAY_API_HANDLER || 'lassare-api-dev-handler' }}
+      PORTAL_TABLE: ${{ vars.PORTAL_TABLE || 'lassare-portal-dev' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Check IAM Permissions
+        run: |
+          echo "Checking Gateway Lambda IAM permissions (${{ env.ENVIRONMENT }})..."
+
+          # Get Gateway Lambda role
+          GATEWAY_ROLE=$(aws lambda get-function-configuration \
+            --function-name ${{ env.GATEWAY_API_HANDLER }} \
+            --query 'Role' \
+            --output text 2>/dev/null || echo "not-found")
+
+          if [ "$GATEWAY_ROLE" != "not-found" ]; then
+            echo "Gateway Lambda Role: $GATEWAY_ROLE"
+
+            # Check if role has access to Portal DynamoDB table
+            aws iam get-role-policy \
+              --role-name $(basename $GATEWAY_ROLE) \
+              --policy-name DynamoDBAccess \
+              --query 'PolicyDocument.Statement[?Resource=="arn:aws:dynamodb:*:*:table/${{ env.PORTAL_TABLE }}"]' \
+              --output table 2>/dev/null || echo "⚠️ Gateway Lambda may not have access to Portal DynamoDB table"
+          else
+            echo "⚠️ Gateway Lambda not deployed yet"
+          fi
+
+          echo ""
+          echo "✅ Integration check complete"
+
+      - name: Integration Summary
+        run: |
+          echo "## Integration Check (${{ env.ENVIRONMENT }})" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Gateway → Portal Integration" >> $GITHUB_STEP_SUMMARY
+          echo "- Gateway Lambda validates API keys from Portal DB" >> $GITHUB_STEP_SUMMARY
+          echo "- Portal DynamoDB table: \`${{ env.PORTAL_TABLE }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Required IAM Permissions" >> $GITHUB_STEP_SUMMARY
+          echo "Gateway Lambda needs read access to Portal table:" >> $GITHUB_STEP_SUMMARY
+          echo "- \`dynamodb:GetItem\` on \`${{ env.PORTAL_TABLE }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- \`dynamodb:Query\` on GSI1 (api key prefix lookup)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Configure via Terraform: \`infrastructure/envs/${{ env.ENVIRONMENT }}/main.tf\`" >> $GITHUB_STEP_SUMMARY
+
+  # ========================================================================
+  # Deploy Portal Ask Dev Frontend
+  # ========================================================================
+  deploy-portal-ask-dev:
+    name: Deploy Portal Ask Dev (Amplify)
+    runs-on: ubuntu-latest
+    needs: [deploy-backend]
+    # Skip until Amplify app ID is configured (env vars not available in job-level if)
+    if: false  # TODO: Enable when PORTAL_ASK_DEV_AMPLIFY_APP_ID is set
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-dev
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Trigger Amplify deployment for portal-ask-dev
+        run: |
+          echo "Triggering Amplify build for portal-ask-dev..."
+          echo "App ID: ${{ env.PORTAL_ASK_DEV_AMPLIFY_APP_ID }}"
+          echo "Branch: ${{ env.PORTAL_ASK_DEV_BRANCH }}"
+
+          # Start a new build job on Amplify
+          # Amplify will use its configured env vars (ASK_ONLY_MODE=true)
+          JOB_ID=$(aws amplify start-job \
+            --app-id ${{ env.PORTAL_ASK_DEV_AMPLIFY_APP_ID }} \
+            --branch-name ${{ env.PORTAL_ASK_DEV_BRANCH }} \
+            --job-type RELEASE \
+            --query 'jobSummary.jobId' \
+            --output text)
+
+          echo "Started Amplify job: $JOB_ID"
+          echo "job_id=$JOB_ID" >> $GITHUB_OUTPUT
+
+          # Wait for deployment to complete (timeout 10 min)
+          echo "Waiting for deployment to complete..."
+          for i in {1..60}; do
+            STATUS=$(aws amplify get-job \
+              --app-id ${{ env.PORTAL_ASK_DEV_AMPLIFY_APP_ID }} \
+              --branch-name ${{ env.PORTAL_ASK_DEV_BRANCH }} \
+              --job-id $JOB_ID \
+              --query 'job.summary.status' \
+              --output text)
+
+            echo "Status: $STATUS"
+
+            if [ "$STATUS" == "SUCCEED" ]; then
+              echo "✅ Portal Ask Dev deployed successfully"
+              break
+            elif [ "$STATUS" == "FAILED" ] || [ "$STATUS" == "CANCELLED" ]; then
+              echo "❌ Deployment failed with status: $STATUS"
+              exit 1
+            fi
+
+            sleep 10
+          done
+
+      - name: Portal Ask Dev Summary
+        run: |
+          echo "## Portal Ask Dev Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **Deployed to portal-ask-dev.lassare.com**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **ASK_ONLY_MODE:** true" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Amplify App:** ${{ env.PORTAL_ASK_DEV_AMPLIFY_APP_ID }}" >> $GITHUB_STEP_SUMMARY

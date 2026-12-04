@@ -1,0 +1,8 @@
+{
+  "projectId": "proj_perf_test",
+  "title": "Performance Test Request",
+  "description": "Baseline performance test - measuring API latency",
+  "assignees": ["perf-test@lassare.com"],
+  "payload": {"test": true, "timestamp": "2025-11-09T00:00:00Z"},
+  "urgency": "standard"
+}

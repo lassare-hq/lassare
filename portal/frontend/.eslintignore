@@ -1,0 +1,38 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+dist/
+build/
+out/
+
+# Testing
+coverage/
+.nyc_output/
+
+# Environment files
+.env*
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+*.tmp
+*.swp
+*.swo
+
+# IDE
+.vscode/
+.idea/
+
+# Generated files
+*.min.js
+*.bundle.js
+
+# Public assets (static files)
+public/
+
+# Config files
+next.config.js

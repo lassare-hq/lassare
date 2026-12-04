@@ -1,0 +1,1061 @@
+{
+  "common": {
+    "appName": "Lassare",
+    "loading": "Loading...",
+    "save": "Save",
+    "cancel": "Cancel",
+    "delete": "Delete",
+    "edit": "Edit",
+    "create": "Create",
+    "close": "Close",
+    "confirm": "Confirm",
+    "back": "Back",
+    "next": "Next",
+    "previous": "Previous",
+    "search": "Search",
+    "filter": "Filter",
+    "export": "Export",
+    "refresh": "Refresh",
+    "settings": "Settings",
+    "logout": "Logout",
+    "error": "Error",
+    "success": "Success",
+    "warning": "Warning",
+    "info": "Info"
+  },
+  "auth": {
+    "signIn": "Sign In",
+    "signUp": "Sign Up",
+    "signOut": "Sign Out",
+    "email": "Email",
+    "password": "Password",
+    "confirmPassword": "Confirm Password",
+    "forgotPassword": "Forgot Password?",
+    "resetPassword": "Reset Password",
+    "verifyEmail": "Verify Email",
+    "emailVerification": "Email Verification",
+    "welcomeBack": "Welcome back!",
+    "createAccount": "Create your account",
+    "alreadyHaveAccount": "Already have an account?",
+    "dontHaveAccount": "Don't have an account?",
+    "invalidCredentials": "Invalid email or password",
+    "passwordTooShort": "Password must be at least 8 characters",
+    "passwordMismatch": "Passwords do not match",
+    "emailRequired": "Email is required",
+    "passwordRequired": "Password is required",
+    "verificationEmailSent": "Verification email sent to {email}",
+    "checkYourEmail": "Check your email",
+    "verificationSuccess": "Email verified successfully!",
+    "verificationFailed": "Email verification failed",
+    "signUpPage": {
+      "title": "Create Account",
+      "subtitle": "Get started with Lassare Customer Portal",
+      "companyName": "Company Name",
+      "companyNameRequired": "Company name is required",
+      "companyNameLength": "Company name must be 1-100 characters",
+      "companyNamePlaceholder": "Acme Inc.",
+      "emailPlaceholder": "you@company.com",
+      "passwordPlaceholder": "Create a strong password",
+      "confirmPasswordPlaceholder": "Re-enter your password",
+      "acceptTerms": "I agree to the {termsLink} and {privacyLink}",
+      "termsOfService": "Terms of Service",
+      "privacyPolicy": "Privacy Policy",
+      "termsRequired": "You must accept the terms and conditions",
+      "createAccountButton": "Create Account",
+      "accountCreatedSuccess": "Account created! Please check your email for verification code.",
+      "signUpNote": "Project names must be unique within each environment. You can have a project with the same name in staging and production."
+    },
+    "signInPage": {
+      "title": "Welcome Back",
+      "subtitle": "Sign in to your Lassare account",
+      "emailPlaceholder": "you@company.com",
+      "passwordPlaceholder": "Enter your password",
+      "signInButton": "Sign In",
+      "forgotPasswordLink": "Forgot your password?",
+      "dontHaveAccountPrompt": "Don't have an account?",
+      "signUpLink": "Sign up",
+      "signInSuccess": "Signed in successfully!"
+    },
+    "verifyEmailPage": {
+      "title": "Verify Your Email",
+      "subtitle": "Enter the 6-digit code sent to your email",
+      "verificationCode": "Verification Code",
+      "verificationCodePlaceholder": "123456",
+      "verificationCodeRequired": "Verification code is required",
+      "verificationCodeLength": "Code must be 6 digits",
+      "verifyButton": "Verify Email",
+      "resendCode": "Resend Code",
+      "resendCodeSuccess": "Verification code resent!",
+      "codeSentTo": "We sent a verification code to {email}",
+      "didntReceiveCode": "Didn't receive the code?",
+      "verifyingEmail": "Verifying email..."
+    },
+    "forgotPasswordPage": {
+      "title": "Reset Password",
+      "subtitle": "Enter your email to receive a password reset code",
+      "emailPlaceholder": "you@company.com",
+      "sendResetCodeButton": "Send Reset Code",
+      "resetCodeSent": "Password reset code sent to {email}",
+      "enterResetCode": "Enter the 6-digit reset code",
+      "resetCode": "Reset Code",
+      "resetCodePlaceholder": "123456",
+      "resetCodeRequired": "Reset code is required",
+      "resetCodeLength": "Code must be 6 digits",
+      "newPassword": "New Password",
+      "newPasswordPlaceholder": "Enter your new password",
+      "confirmNewPassword": "Confirm New Password",
+      "confirmNewPasswordPlaceholder": "Re-enter your new password",
+      "resetPasswordButton": "Reset Password",
+      "passwordResetSuccess": "Password reset successfully! You can now sign in.",
+      "backToSignIn": "Back to Sign In"
+    },
+    "passwordRequirements": {
+      "title": "Password Requirements",
+      "minLength": "At least 8 characters long",
+      "uppercase": "At least one uppercase letter (A-Z)",
+      "lowercase": "At least one lowercase letter (a-z)",
+      "number": "At least one number (0-9)",
+      "specialChar": "At least one special character (!@#$%^&*)",
+      "allRequired": "All requirements must be met"
+    },
+    "passwordValidation": {
+      "tooShort": "Password must be at least 8 characters",
+      "missingUppercase": "Password must contain at least one uppercase letter",
+      "missingLowercase": "Password must contain at least one lowercase letter",
+      "missingNumber": "Password must contain at least one number",
+      "missingSpecialChar": "Password must contain at least one special character",
+      "passwordsDoNotMatch": "Passwords do not match",
+      "confirmPasswordRequired": "Please confirm your password"
+    },
+    "cognitoErrors": {
+      "UsernameExistsException": "An account with this email already exists. Please sign in instead.",
+      "InvalidPasswordException": "Password does not meet requirements. Must be at least 8 characters with uppercase, lowercase, number, and special character.",
+      "InvalidParameterException": "Invalid input. Please check your information and try again.",
+      "UserNotConfirmedException": "Email not verified. Please check your email for the verification code.",
+      "NotAuthorizedException": "Incorrect email or password. Please try again.",
+      "UserNotFoundException": "No account found with this email. Please sign up first.",
+      "CodeMismatchException": "Invalid verification code. Please check and try again.",
+      "ExpiredCodeException": "Verification code has expired. Please request a new one.",
+      "LimitExceededException": "Too many attempts. Please try again later.",
+      "CodeDeliveryFailureException": "Failed to send verification code. Please try again.",
+      "NetworkError": "Network error. Please check your connection and try again.",
+      "TooManyRequestsException": "Too many requests. Please wait a moment and try again.",
+      "UnknownError": "An unexpected error occurred. Please try again."
+    },
+    "sessionManagement": {
+      "activeSessions": "Active Sessions",
+      "noActiveSessions": "No active sessions",
+      "currentSession": "Current Session",
+      "sessionDetails": "Session Details",
+      "device": "Device",
+      "browser": "Browser",
+      "operatingSystem": "Operating System",
+      "ipAddress": "IP Address",
+      "location": "Location",
+      "lastActive": "Last Active",
+      "createdAt": "Created At",
+      "expiresAt": "Expires At",
+      "terminateSession": "Terminate Session",
+      "terminateAllOtherSessions": "Terminate All Other Sessions",
+      "sessionTerminated": "Session terminated successfully",
+      "allSessionsTerminated": "All other sessions terminated",
+      "confirmTerminateSession": "Are you sure you want to terminate this session?",
+      "confirmTerminateAllSessions": "Are you sure you want to terminate all other sessions?",
+      "maxSessionsReached": "Maximum {count} concurrent sessions allowed",
+      "sessionExpired": "Your session has expired. Please sign in again."
+    }
+  },
+  "dashboard": {
+    "title": "Dashboard",
+    "welcome": "Welcome to Lassare",
+    "quickStart": "Quick Start Guide",
+    "apiCredentials": "API Credentials",
+    "usageMetrics": "Usage Metrics",
+    "recentActivity": "Recent Activity",
+    "gettingStarted": "Getting Started"
+  },
+  "webhooks": {
+    "title": "Webhooks",
+    "createWebhook": "Create Webhook",
+    "editWebhook": "Edit Webhook",
+    "deleteWebhook": "Delete Webhook",
+    "webhookUrl": "Webhook URL",
+    "webhookSecret": "Webhook Secret",
+    "events": "Events",
+    "testWebhook": "Test Webhook",
+    "deliveryLogs": "Delivery Logs",
+    "enabled": "Enabled",
+    "disabled": "Disabled",
+    "selectEvents": "Select Events",
+    "webhookCreated": "Webhook created successfully",
+    "webhookUpdated": "Webhook updated successfully",
+    "webhookDeleted": "Webhook deleted successfully",
+    "testSent": "Test webhook sent",
+    "noWebhooks": "No webhooks configured yet",
+    "analytics": {
+      "title": "Webhook Analytics",
+      "successRate": "Success Rate",
+      "totalDeliveries": "Total Deliveries",
+      "avgResponseTime": "Avg Response Time",
+      "circuitBreaker": "Circuit Breaker",
+      "circuitBreakerOpen": "Circuit Breaker Open",
+      "circuitBreakerClosed": "Circuit Breaker Closed",
+      "circuitBreakerActive": "Closed (Active)",
+      "circuitBreakerDisabled": "Open (Disabled)",
+      "dlqDepth": "Dead Letter Queue",
+      "recentDeliveries": "Recent Deliveries",
+      "successRateTrend": "Success Rate Trend (Last 7 Days)",
+      "loadingAnalytics": "Loading analytics...",
+      "failedToLoad": "Failed to Load Analytics",
+      "noDataAvailable": "No analytics data available",
+      "noHistoricalData": "No historical data available",
+      "refresh": "Refresh"
+    },
+    "deliveryLog": {
+      "timestamp": "Timestamp",
+      "eventType": "Event Type",
+      "status": "Status",
+      "responseTime": "Response Time",
+      "retries": "Retries",
+      "actions": "Actions",
+      "success": "Success",
+      "failed": "Failed",
+      "pending": "Pending",
+      "retry": "Retry",
+      "retryDelivery": "Retry delivery",
+      "viewError": "Error",
+      "noRecentDeliveries": "No recent deliveries"
+    },
+    "circuitBreaker": {
+      "alertTitle": "Circuit Breaker Open",
+      "alertDescription": "Webhook deliveries are paused after {count} consecutive failures. Fix the webhook endpoint, then reset the circuit breaker.",
+      "resetButton": "Reset Circuit Breaker",
+      "resetSuccess": "Circuit breaker reset successfully",
+      "autoResetIn": "Auto-reset in {minutes} minutes",
+      "openWarning": "Deliveries disabled due to failures",
+      "closedStatus": "Operating normally"
+    },
+    "dlq": {
+      "title": "Dead Letter Queue",
+      "messagePrefix": "Dead Letter Queue: {count} failed deliveries",
+      "description": "These deliveries have exceeded the retry limit and require manual investigation.",
+      "viewQueue": "View DLQ",
+      "clearQueue": "Clear DLQ",
+      "retryAll": "Retry All",
+      "emptyQueue": "DLQ is empty"
+    },
+    "createModal": {
+      "title": "Create Webhook",
+      "urlLabel": "Webhook URL",
+      "urlPlaceholder": "https://your-api.com/webhook",
+      "urlHelp": "HTTPS endpoint to receive webhook notifications",
+      "eventsLabel": "Event Types",
+      "eventsHelp": "Select which events trigger this webhook",
+      "selectEvents": "Select events...",
+      "allEvents": "All Events",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "expired": "Expired",
+      "secretLabel": "Webhook Secret",
+      "secretHelp": "Secret for HMAC signature validation (auto-generated if empty)",
+      "generateSecret": "Generate Secret",
+      "enabledLabel": "Enabled",
+      "enabledHelp": "Webhook will start receiving events immediately",
+      "createButton": "Create Webhook",
+      "cancelButton": "Cancel"
+    },
+    "editModal": {
+      "title": "Edit Webhook",
+      "updateButton": "Update Webhook"
+    },
+    "deleteConfirm": {
+      "title": "Delete Webhook?",
+      "description": "Are you sure you want to delete this webhook? This action cannot be undone.",
+      "warning": "Ongoing deliveries will be cancelled.",
+      "confirmButton": "Delete Webhook",
+      "cancelButton": "Cancel"
+    },
+    "testModal": {
+      "title": "Test Webhook",
+      "description": "Send a test event to verify your webhook endpoint",
+      "eventTypeLabel": "Event Type",
+      "payloadLabel": "Test Payload",
+      "payloadPlaceholder": "Enter custom JSON payload (optional)",
+      "sendButton": "Send Test",
+      "cancelButton": "Cancel",
+      "sending": "Sending...",
+      "success": "Test webhook sent successfully",
+      "failed": "Test webhook failed",
+      "responseCode": "Response Code: {code}",
+      "responseTime": "Response Time: {ms}ms",
+      "signatureValid": "Signature Valid",
+      "signatureInvalid": "Signature Invalid"
+    },
+    "list": {
+      "url": "URL",
+      "events": "Events",
+      "status": "Status",
+      "successRate": "Success Rate",
+      "lastDelivery": "Last Delivery",
+      "actions": "Actions",
+      "active": "Active",
+      "paused": "Paused",
+      "circuitOpen": "Circuit Open",
+      "neverDelivered": "Never",
+      "viewAnalytics": "Analytics",
+      "editWebhook": "Edit",
+      "deleteWebhook": "Delete",
+      "testWebhook": "Test"
+    },
+    "details": {
+      "overview": "Overview",
+      "analytics": "Analytics",
+      "deliveryLogs": "Delivery Logs",
+      "settings": "Settings",
+      "webhookId": "Webhook ID",
+      "createdAt": "Created",
+      "updatedAt": "Last Updated",
+      "totalDeliveries": "Total Deliveries",
+      "successfulDeliveries": "Successful",
+      "failedDeliveries": "Failed",
+      "lastSuccess": "Last Success",
+      "lastFailure": "Last Failure",
+      "consecutiveFailures": "Consecutive Failures"
+    },
+    "errors": {
+      "invalidUrl": "Please enter a valid HTTPS URL",
+      "noEventsSelected": "Please select at least one event type",
+      "createFailed": "Failed to create webhook",
+      "updateFailed": "Failed to update webhook",
+      "deleteFailed": "Failed to delete webhook",
+      "testFailed": "Test webhook failed",
+      "loadFailed": "Failed to load webhook",
+      "retryFailed": "Failed to retry delivery"
+    }
+  },
+  "team": {
+    "title": "Team",
+    "inviteMember": "Invite Member",
+    "members": "Members",
+    "role": "Role",
+    "admin": "Admin",
+    "developer": "Developer",
+    "pending": "Pending",
+    "active": "Active",
+    "removeMember": "Remove Member",
+    "invitationSent": "Invitation sent to {email}",
+    "memberRemoved": "Member removed from team",
+    "noMembers": "No team members yet",
+    "environmentAccess": "Environment Access",
+    "environments": {
+      "staging": "Staging",
+      "production": "Production",
+      "stagingDesc": "Access to staging environment for pre-production testing",
+      "productionDesc": "Access to live production environment",
+      "noAccess": "No Access",
+      "allEnvironments": "All Environments"
+    },
+    "invitation": {
+      "title": "You're Invited!",
+      "invitedBy": "Invited By",
+      "companyName": "Company",
+      "emailAddress": "Email Address",
+      "expiresAt": "Expires At",
+      "accept": "Accept Invitation",
+      "decline": "Decline",
+      "invalidTitle": "Invalid Invitation",
+      "invalidMessage": "This invitation link is invalid or has expired.",
+      "expiredMessage": "Invitation links expire after 7 days. If you need a new invitation, please ask your team admin to resend it.",
+      "validating": "Validating invitation...",
+      "whatHappensNext": "What happens next?",
+      "steps": {
+        "clickAccept": "Click \"Accept Invitation\" to create your account",
+        "completeSignup": "Complete the signup form with your details",
+        "verifyEmail": "Verify your email address",
+        "startCollaborating": "Sign in and start collaborating with your team"
+      },
+      "declineConfirm": "Are you sure you want to decline this invitation?",
+      "termsAgreement": "By accepting this invitation, you agree to Lassare's Terms of Service and Privacy Policy.",
+      "contactSupport": "Contact Support",
+      "goHome": "Go to Home"
+    },
+    "inviteModal": {
+      "title": "Invite Team Member",
+      "emailLabel": "Email Address",
+      "emailPlaceholder": "Enter team member's email",
+      "roleLabel": "Role",
+      "roleHelp": "Admins have full access. Developers have limited permissions.",
+      "environmentAccessLabel": "Environment Access",
+      "environmentAccessHelp": "Select which environments this member can access",
+      "selectEnvironments": "Select environments...",
+      "inviteButton": "Send Invitation",
+      "cancelButton": "Cancel"
+    },
+    "memberList": {
+      "name": "Name",
+      "email": "Email",
+      "role": "Role",
+      "status": "Status",
+      "environmentAccess": "Access",
+      "actions": "Actions",
+      "lastLogin": "Last Login",
+      "invitedDate": "Invited",
+      "removeConfirm": "Are you sure you want to remove {name} from the team?",
+      "removeWarning": "This action cannot be undone.",
+      "cannotRemoveLastAdmin": "Cannot remove the last admin. Promote another member to admin first.",
+      "editAccess": "Edit Access",
+      "resendInvitation": "Resend Invitation"
+    },
+    "pendingInvitations": {
+      "title": "Pending Invitations",
+      "email": "Email",
+      "role": "Role",
+      "sentDate": "Sent",
+      "expiresIn": "Expires In",
+      "actions": "Actions",
+      "resend": "Resend",
+      "cancel": "Cancel",
+      "noPending": "No pending invitations",
+      "days": "{count} days",
+      "hours": "{count} hours",
+      "expired": "Expired"
+    },
+    "roleChange": {
+      "title": "Change Role",
+      "currentRole": "Current Role",
+      "newRole": "New Role",
+      "confirm": "Change Role",
+      "cancel": "Cancel",
+      "success": "Role updated successfully",
+      "notificationSent": "User has been notified of the change"
+    },
+    "accessControl": {
+      "updateAccess": "Update Access",
+      "grantAccess": "Grant Access",
+      "revokeAccess": "Revoke Access",
+      "accessUpdated": "Access permissions updated successfully",
+      "adminFullAccess": "Admins have access to all environments"
+    }
+  },
+  "projects": {
+    "title": "Projects",
+    "createProject": "Create Project",
+    "editProject": "Edit Project",
+    "deleteProject": "Delete Project",
+    "projectName": "Project Name",
+    "projectId": "Project ID",
+    "environment": "Environment",
+    "staging": "Staging",
+    "production": "Production",
+    "allEnvironments": "All Environments",
+    "configuration": "Configuration",
+    "projectCreated": "Project created successfully",
+    "projectUpdated": "Project updated successfully",
+    "projectDeleted": "Project deleted successfully",
+    "noProjects": "No projects yet",
+    "description": "Description",
+    "optionalDescription": "Optional description",
+    "projectDetails": "Project Details",
+    "projectSettings": "Project Settings",
+    "backToProjects": "Back to Projects",
+    "backToProjectDetails": "Back to Project Details",
+    "totalRequests": "Total Requests",
+    "activeRequests": "Active Requests",
+    "completionRate": "Completion Rate",
+    "projectInformation": "Project Information",
+    "recentActivity": "Recent Activity",
+    "created": "Created",
+    "lastUpdated": "Last Updated",
+    "editConfiguration": "Edit Configuration",
+    "formEditor": "Form Editor",
+    "jsonEditor": "JSON Editor",
+    "readOnlyView": "Read-only view. Use Form Editor to make changes.",
+    "advancedActions": "Advanced Actions",
+    "promoteToProduction": "Promote to Production",
+    "promoteConfigToProduction": "Promote Configuration to Production",
+    "copyToProduction": "Copy this staging configuration to the production project",
+    "createYourFirstProject": "Create Your First Project",
+    "projectNamePlaceholder": "e.g., Payment Processing",
+    "projectNameRequired": "Please enter a project name",
+    "projectNameLength": "Project name must be between 1 and 100 characters",
+    "projectNamePattern": "Only letters, numbers, spaces, hyphens, and underscores allowed",
+    "projectNameUnique": "Project name must be unique per company+environment",
+    "environmentRequired": "Please select an environment",
+    "chooseEnvironment": "Choose the environment where this project will run",
+    "descriptionMaxLength": "Description must not exceed 500 characters",
+    "createProductionProject": "Create Production Project?",
+    "createProductionWarning": "You are about to create a project in the production environment.",
+    "productionProjectWarning": "Production projects handle live approval workflows. Make sure this is intentional.",
+    "projectUniquenessNote": "Project names must be unique within each environment. You can have a project with the same name in staging and production.",
+    "deleteProjectConfirm": "Are you sure you want to delete {projectName}?",
+    "deleteProjectWarning": "This action cannot be undone.",
+    "deleteProjectDetails": "All project configuration and statistics will be permanently deleted.",
+    "configurationInheritance": "Configuration Inheritance",
+    "inheritanceDescription": "Leave fields empty to inherit values from the environment or company level. Override values here to apply project-specific configuration.",
+    "inheritedFromEnvironment": "Inherited from Environment",
+    "slackWorkspaceId": "Slack Workspace ID",
+    "slackWorkspaceIdPattern": "Invalid Slack Workspace ID format",
+    "slackWorkspaceIdPlaceholder": "T123ABC456",
+    "slackWorkspaceIdTooltip": "Slack workspace ID (e.g., T123ABC456). Leave empty to inherit from environment.",
+    "defaultChannel": "Default Channel",
+    "defaultChannelPattern": "Channel must start with # and contain only lowercase letters, numbers, hyphens, and underscores",
+    "defaultChannelPlaceholder": "#approvals",
+    "defaultChannelTooltip": "Default Slack channel for approval requests (e.g., #approvals). Leave empty to inherit.",
+    "webhookUrl": "Webhook URL",
+    "webhookUrlInvalid": "Please enter a valid URL",
+    "webhookUrlPlaceholder": "https://api.example.com/webhooks/decisions",
+    "webhookUrlTooltip": "URL to receive decision webhooks. Leave empty to inherit from environment.",
+    "timeoutSeconds": "Timeout (seconds)",
+    "timeoutRange": "Timeout must be between 60 and 86400 seconds",
+    "timeoutPlaceholder": "3600",
+    "timeoutTooltip": "Request timeout in seconds (60 to 86400). Leave empty to inherit from environment.",
+    "saveConfiguration": "Save Configuration",
+    "saveChanges": "Save Changes",
+    "resetForm": "Reset",
+    "configurationSaved": "Configuration saved",
+    "configurationSaveFailed": "Failed to save configuration",
+    "promotionAvailableStaging": "Configuration promotion is only available for staging projects",
+    "promotionTitle": "Promote Configuration to Production",
+    "promotionDescription": "This will copy the current staging configuration to the production project with the same name.",
+    "promotionSnapshotNotice": "A snapshot will be created before promotion for rollback.",
+    "promotionValidationWarning": "This action requires validation and may fail if the configuration is incompatible with production.",
+    "promotedSuccessfully": "Configuration promoted to production successfully",
+    "promotionFailed": "Failed to promote configuration",
+    "validationSuccessful": "Validation Successful",
+    "validationPassed": "All configuration checks passed. Configuration promotion completed successfully.",
+    "validationFailed": "Configuration Promotion Failed ({count} {count, plural, one {Error} other {Errors}})",
+    "validationFailedDescription": "The configuration promotion was rejected because of validation failures. All errors must be fixed before promotion can succeed.",
+    "validationPerformedAt": "Validation performed at {timestamp}",
+    "validationErrors": "Validation Errors",
+    "errorCount": "{count} {count, plural, one {Error} other {Errors}}",
+    "warningCount": "{count} {count, plural, one {Warning} other {Warnings}}",
+    "howToFix": "How to fix:",
+    "learnMoreInDocs": "Learn more in documentation →",
+    "allOrNothingValidation": "All-or-Nothing Validation",
+    "allOrNothingDescription": "Configuration promotion requires ALL validation checks to pass. Fix all errors listed above, then retry the promotion.",
+    "snapshotRetention": "A snapshot of the target configuration has been saved and can be restored if needed (24-hour retention).",
+    "retryPromotion": "Retry Promotion",
+    "validationCategory": {
+      "webhook_unreachable": "Webhook Connectivity",
+      "invalid_slack_token": "Slack Integration",
+      "invalid_email_domain": "Email Configuration",
+      "invalid_json_syntax": "Configuration Syntax",
+      "circular_dependency": "Dependency Issue",
+      "missing_required_field": "Missing Configuration",
+      "invalid_url_format": "URL Validation",
+      "timeout_out_of_range": "Configuration Values"
+    },
+    "filterByEnvironment": "Filter by Environment",
+    "actions": "Actions",
+    "viewProject": "View Project",
+    "emptyState": {
+      "noProjectsYet": "No projects yet",
+      "createFirstProject": "Create your first project to get started",
+      "createProjectButton": "Create Project"
+    }
+  },
+  "usage": {
+    "title": "Usage",
+    "requestsToday": "Requests Today",
+    "requestsThisMonth": "Requests This Month",
+    "remainingToday": "Remaining Today",
+    "remainingThisMonth": "Remaining This Month",
+    "viewDetails": "View Details",
+    "dailyLimit": "{count} / {limit} requests",
+    "monthlyLimit": "{count} / {limit} requests",
+    "dailyUsage": "Daily Usage",
+    "monthlyUsage": "Monthly Usage",
+    "usageLimits": "Usage Limits",
+    "resetsAtMidnightUTC": "Resets at midnight UTC",
+    "resetsMonthly": "Resets on the 1st of each month",
+    "selectPeriod": "Select period type",
+    "daily": "Daily",
+    "monthly": "Monthly",
+    "progressBar": {
+      "limitReached": "Limit reached",
+      "critical": "Critical",
+      "highUsage": "High usage",
+      "moderate": "Moderate",
+      "normal": "Normal",
+      "apiBlocked": "API requests are blocked"
+    },
+    "warnings": {
+      "dailyLimitReached": "Daily API limit reached",
+      "monthlyLimitReached": "Monthly API limit reached",
+      "dailyLimitCritical": "Critical: Daily usage at 90%",
+      "monthlyLimitCritical": "Critical: Monthly usage at 90%",
+      "dailyLimitHigh": "High daily usage detected",
+      "monthlyLimitHigh": "High monthly usage detected",
+      "usedPercentage": "You have used {percentage}% of your {period} limit",
+      "apiBlockedUntil": "API access is blocked until {resetTime}",
+      "requestsBlockedAt100": "API requests will be blocked at 100%."
+    },
+    "chart": {
+      "usageTrend": "{period} Usage Trend",
+      "requestBreakdown": "Request Breakdown",
+      "approved": "Approved",
+      "rejected": "Rejected",
+      "pending": "Pending",
+      "expired": "Expired",
+      "totalRequests": "Total Requests",
+      "webhookDeliveries": "Webhook Deliveries",
+      "webhookFailures": "Webhook Failures",
+      "successRate": "Success Rate",
+      "comparing": "Comparing: {current} vs {previous}",
+      "noChange": "No change",
+      "increase": "{percentage}% increase",
+      "decrease": "{percentage}% decrease"
+    },
+    "emptyState": {
+      "noUsageData": "No Usage Data Yet",
+      "startUsing": "Start using the Lassare API to see your usage statistics here.",
+      "firstRequest": "Make your first API request to track daily and monthly usage metrics.",
+      "viewProjects": "View Your Projects",
+      "readQuickstart": "Read Quickstart Guide",
+      "refreshData": "Refresh Data",
+      "gettingStarted": "Getting Started",
+      "step1": "Create a project and get your API key",
+      "step2": "Install the Lassare SDK (Python or JavaScript)",
+      "step3": "Make your first pause_for_human() call",
+      "step4": "View usage statistics here"
+    }
+  },
+  "integrations": {
+    "title": "Integrations",
+    "slack": "Slack",
+    "email": "Email",
+    "webhook": "Webhook",
+    "testConnection": "Test Connection",
+    "configure": "Configure",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "connectionSuccess": "Connection test successful",
+    "connectionFailed": "Connection test failed",
+    "testing": {
+      "title": "Integration Testing",
+      "testSlack": "Test Slack",
+      "testEmail": "Test Email",
+      "testWebhook": "Test Webhook",
+      "testing": "Testing...",
+      "testSuccessful": "Test Successful",
+      "testFailed": "Test Failed",
+      "testIntegration": "Test Integration",
+      "testInProgress": "Test in progress",
+      "timeout": "Test timed out after 10 seconds",
+      "rateLimitExceeded": "Rate limit exceeded. Please try again in {seconds} seconds.",
+      "slackRateLimit": "Slack tests limited to 5 per minute",
+      "emailRateLimit": "Email tests limited to 3 per minute",
+      "webhookRateLimit": "Webhook tests limited to 10 per minute"
+    },
+    "testResult": {
+      "title": "{type} Integration Test {status}",
+      "successful": "Successful",
+      "failed": "Failed",
+      "testId": "Test ID",
+      "copyTestId": "Copy Test ID",
+      "testIdCopied": "Test ID copied to clipboard",
+      "details": "Details",
+      "problem": "Problem",
+      "rootCause": "Root Cause",
+      "howToFix": "How to Fix",
+      "errorCode": "Error Code",
+      "viewDocs": "View troubleshooting documentation",
+      "close": "Close"
+    },
+    "slack": {
+      "workspaceId": "Workspace ID",
+      "workspaceIdPlaceholder": "T123ABC456",
+      "channel": "Channel",
+      "channelPlaceholder": "#approvals",
+      "botToken": "Bot Token",
+      "botTokenPlaceholder": "xoxb-...",
+      "testMessage": "Test message sent successfully to {channel}",
+      "testFailed": "Failed to send test message",
+      "errors": {
+        "channelNotFound": "Channel '{channel}' not found",
+        "notAuthed": "Authentication failed - Invalid bot token",
+        "invalidAuth": "Invalid authentication token",
+        "missingScope": "Bot lacks required permissions",
+        "timeout": "Slack API request timed out",
+        "httpError": "Slack API returned HTTP {statusCode}"
+      }
+    },
+    "email": {
+      "recipientEmail": "Recipient Email",
+      "recipientEmailPlaceholder": "test@example.com",
+      "companyName": "Company Name",
+      "testMessage": "Test email sent successfully to {email}",
+      "testFailed": "Failed to send test email",
+      "errors": {
+        "messageRejected": "Email address not verified in AWS SES",
+        "invalidEmail": "Invalid email address",
+        "sesError": "AWS SES error: {error}",
+        "timeout": "Email delivery timed out"
+      }
+    },
+    "webhook": {
+      "webhookUrl": "Webhook URL",
+      "webhookUrlPlaceholder": "https://api.example.com/webhooks/lassare",
+      "webhookSecret": "Webhook Secret",
+      "webhookSecretPlaceholder": "Enter your webhook secret",
+      "testMessage": "Webhook test successful (HTTP {statusCode})",
+      "testFailed": "Webhook test failed",
+      "responseTime": "Response Time",
+      "statusCode": "Status Code",
+      "errors": {
+        "timeout": "Webhook endpoint did not respond in time",
+        "httpError": "Webhook endpoint returned HTTP {statusCode}",
+        "invalidUrl": "Webhook URL must use HTTPS",
+        "unreachable": "Webhook endpoint is unreachable",
+        "signatureInvalid": "HMAC signature validation failed"
+      }
+    }
+  },
+  "errors": {
+    "genericError": "Something went wrong. Please try again.",
+    "networkError": "Network error. Please check your connection.",
+    "unauthorized": "You are not authorized to perform this action.",
+    "forbidden": "Access denied.",
+    "notFound": "Resource not found.",
+    "serverError": "Server error. Please try again later.",
+    "validationError": "Validation error. Please check your input."
+  },
+  "validation": {
+    "required": "{field} is required",
+    "invalidEmail": "Invalid email address",
+    "invalidUrl": "Invalid URL",
+    "minLength": "{field} must be at least {length} characters",
+    "maxLength": "{field} must be at most {length} characters"
+  },
+  "admin": {
+    "layout": {
+      "logout": "Logout",
+      "warning": {
+        "title": "Admin Panel",
+        "description": "You are in the admin panel. All actions are logged and auditable."
+      }
+    },
+    "menu": {
+      "dashboard": "Dashboard",
+      "companies": "Companies",
+      "webhooks": "Webhooks",
+      "dlq": "Dead-Letter Queue",
+      "auditLog": "Audit Log",
+      "settings": "Settings"
+    },
+    "breadcrumb": {
+      "home": "Home",
+      "companies": "Companies",
+      "webhooks": "Webhooks",
+      "dlq": "DLQ",
+      "audit-log": "Audit Log",
+      "settings": "Settings"
+    },
+    "companies": {
+      "title": "Companies",
+      "description": "Manage customer companies, view usage statistics, and perform administrative actions",
+      "search": {
+        "placeholder": "Search by company name, email, or ID"
+      },
+      "filter": {
+        "status": "Filter by status"
+      },
+      "sort": {
+        "label": "Sort by",
+        "created": "Created Date",
+        "name": "Company Name",
+        "usage": "Usage"
+      },
+      "status": {
+        "active": "Active",
+        "suspended": "Suspended"
+      },
+      "table": {
+        "name": "Company",
+        "owner": "Owner",
+        "status": "Status",
+        "usage": "Usage (This Month)",
+        "health": "Health",
+        "created": "Created",
+        "actions": "Actions"
+      },
+      "actions": {
+        "view": "View Details",
+        "refresh": "Refresh",
+        "suspend": "Suspend",
+        "unsuspend": "Unsuspend",
+        "adjustLimits": "Adjust Limits"
+      },
+      "stats": {
+        "total": "Total Companies",
+        "active": "Active",
+        "suspended": "Suspended"
+      },
+      "pagination": {
+        "total": "{total} companies"
+      }
+    },
+    "company": {
+      "error": {
+        "title": "Failed to load company",
+        "notFound": "Company not found"
+      },
+      "status": {
+        "suspended": "Company Suspended"
+      },
+      "suspended": {
+        "by": "Suspended by",
+        "at": "Suspended at",
+        "reason": "Reason"
+      },
+      "health": {
+        "issues": "Health Issues Detected",
+        "dlq": "{count} DLQ entries pending",
+        "circuitBreakers": "{count} circuit breakers open",
+        "errors": "{count} recent errors",
+        "dlqEntries": "DLQ Entries",
+        "openCircuitBreakers": "Open Circuit Breakers",
+        "recentErrors": "Recent Errors",
+        "openCircuitBreakersList": "Open Circuit Breakers"
+      },
+      "tabs": {
+        "overview": "Overview",
+        "errors": "Errors",
+        "activity": "Activity"
+      },
+      "sections": {
+        "basic": "Basic Information",
+        "usage": "Usage Statistics",
+        "resources": "Resources",
+        "health": "Health Status"
+      },
+      "fields": {
+        "companyName": "Company Name",
+        "ownerEmail": "Owner Email",
+        "status": "Status",
+        "created": "Created"
+      },
+      "usage": {
+        "dailyRequests": "Daily Requests",
+        "monthlyRequests": "Monthly Requests",
+        "lastReset": "Last Reset"
+      },
+      "limits": {
+        "daily": "Daily Limit",
+        "monthly": "Monthly Limit",
+        "duration": "Max Approval Duration",
+        "minutes": "minutes"
+      },
+      "resources": {
+        "users": "Users",
+        "projects": "Projects",
+        "webhooks": "Webhooks",
+        "apiKeys": "API Keys"
+      },
+      "errors": {
+        "timestamp": "Timestamp",
+        "type": "Type",
+        "message": "Message",
+        "empty": "No recent errors"
+      },
+      "activity": {
+        "comingSoon": "Activity logs coming soon"
+      }
+    },
+    "suspend": {
+      "modal": {
+        "title": "Suspend {company}",
+        "warning": "⚠️ This is a destructive action",
+        "description": "Suspending this company will immediately block all API access and user sign-ins.",
+        "effects": "Effects of suspension"
+      },
+      "effects": {
+        "apiBlocked": "All API requests will be blocked (403 Forbidden)",
+        "userSignIn": "Users cannot sign in to the portal",
+        "webhooks": "Webhook deliveries will be stopped"
+      },
+      "reason": {
+        "label": "Suspension Reason",
+        "placeholder": "Explain why this company is being suspended...",
+        "help": "Minimum 10 characters. This will be logged in the audit trail."
+      },
+      "notifyCustomer": "Send email notification to customer",
+      "error": {
+        "reasonRequired": "Suspension reason is required (minimum 10 characters)",
+        "failed": "Failed to suspend company"
+      },
+      "success": "{company} has been suspended"
+    },
+    "unsuspend": {
+      "modal": {
+        "title": "Unsuspend {company}",
+        "description": "Unsuspending this company will restore all access immediately."
+      },
+      "effects": {
+        "apiAccess": "API access will be restored",
+        "userSignIn": "Users can sign in again",
+        "webhooks": "Webhook deliveries will resume"
+      },
+      "notifyCustomer": "Send email notification to customer",
+      "error": {
+        "failed": "Failed to unsuspend company"
+      },
+      "success": "{company} has been unsuspended"
+    },
+    "adjustLimits": {
+      "modal": {
+        "title": "Adjust Limits for {company}",
+        "info": "Modify Usage Limits",
+        "infoDescription": "Leave fields empty to keep current values. All changes will be logged in the audit trail."
+      },
+      "fields": {
+        "dailyLimit": "Daily Request Limit",
+        "dailyLimitHelp": "Maximum requests per day (1-10,000)",
+        "monthlyLimit": "Monthly Request Limit",
+        "monthlyLimitHelp": "Maximum requests per month (10-100,000)",
+        "maxDuration": "Max Approval Duration",
+        "maxDurationHelp": "Maximum time for approval in minutes (1-10,080)",
+        "reason": "Reason for Adjustment",
+        "reasonPlaceholder": "Explain why these limits are being changed..."
+      },
+      "minutes": "minutes",
+      "preview": {
+        "title": "Preview Changes"
+      },
+      "apply": "Apply Changes",
+      "error": {
+        "noChanges": "Please modify at least one limit",
+        "reasonRequired": "Reason is required",
+        "reasonTooShort": "Reason must be at least 10 characters",
+        "failed": "Failed to adjust limits"
+      },
+      "success": "Limits adjusted for {company}"
+    },
+    "dlq": {
+      "title": "Webhook Dead-Letter Queue",
+      "description": "View and manage failed webhook deliveries",
+      "stats": {
+        "totalEntries": "Total DLQ Entries",
+        "retentionDays": "Retention Period",
+        "oldestEntry": "Oldest Entry",
+        "days": "days"
+      },
+      "warning": {
+        "oldEntries": "Old DLQ Entries Detected",
+        "oldEntriesDescription": "Some entries have been in the DLQ for more than 10 days. They will be automatically purged after {days} days."
+      },
+      "filters": {
+        "webhookId": "Webhook ID",
+        "companyId": "Company ID",
+        "eventType": "Event Type"
+      },
+      "table": {
+        "webhook": "Webhook",
+        "company": "Company",
+        "eventType": "Event Type",
+        "failedAt": "Failed At",
+        "attempts": "Attempts",
+        "error": "Error",
+        "actions": "Actions"
+      },
+      "actions": {
+        "applyFilters": "Apply Filters",
+        "refresh": "Refresh",
+        "retry": "Retry",
+        "view": "View",
+        "viewPayload": "View payload"
+      },
+      "bulkActions": {
+        "selected": "{count} selected",
+        "bulkRetry": "Bulk Retry",
+        "purge": "Purge"
+      },
+      "retry": {
+        "selectEntries": "Please select entries to retry",
+        "confirmTitle": "Retry DLQ Entries",
+        "confirmDescription": "Are you sure you want to retry {count} entries? They will be re-queued for delivery.",
+        "confirm": "Retry",
+        "success": "Retried {count} entries ({failed} failed)",
+        "singleSuccess": "Entry retried successfully",
+        "error": "Failed to retry entries"
+      },
+      "purge": {
+        "selectEntries": "Please select entries to purge",
+        "confirmTitle": "Purge DLQ Entries",
+        "warning": "⚠️ Permanent Deletion",
+        "warningDescription": "You are about to permanently delete {count} entries. This action CANNOT be undone.",
+        "confirmDescription": "Are you absolutely sure? These messages will be lost forever.",
+        "confirm": "Purge Forever",
+        "success": "Purged {count} entries",
+        "error": "Failed to purge entries"
+      },
+      "payload": {
+        "title": "Webhook Payload Preview"
+      },
+      "pagination": {
+        "total": "{total} entries"
+      },
+      "error": {
+        "fetchFailed": "Failed to fetch DLQ entries"
+      }
+    },
+    "auditLog": {
+      "title": "Admin Audit Log",
+      "description": "View all administrative actions performed by Lassare staff",
+      "info": {
+        "title": "Audit Trail",
+        "description": "All admin actions are logged for transparency and compliance. This log is immutable and cannot be modified."
+      },
+      "search": {
+        "placeholder": "Search by admin email, action, or target"
+      },
+      "filters": {
+        "actionType": "Action Type",
+        "companyId": "Company ID"
+      },
+      "actionTypes": {
+        "suspend": "Company Suspend",
+        "unsuspend": "Company Unsuspend",
+        "limits": "Limits Adjust",
+        "circuitBreaker": "Circuit Breaker Reset",
+        "dlqRetry": "DLQ Retry",
+        "dlqPurge": "DLQ Purge"
+      },
+      "table": {
+        "timestamp": "When",
+        "admin": "Admin User",
+        "action": "Action",
+        "target": "Target",
+        "ipAddress": "IP Address",
+        "details": "Details"
+      },
+      "actions": {
+        "applyFilters": "Apply Filters",
+        "refresh": "Refresh",
+        "export": "Export to CSV",
+        "viewDetails": "Details"
+      },
+      "fields": {
+        "timestamp": "Timestamp",
+        "admin": "Admin",
+        "action": "Action",
+        "target": "Target",
+        "ipAddress": "IP Address"
+      },
+      "metadata": {
+        "title": "Action Details",
+        "reason": "Reason",
+        "before": "Before",
+        "after": "After",
+        "details": "Additional Details"
+      },
+      "pagination": {
+        "total": "{total} entries"
+      }
+    },
+    "actions": {
+      "suspend": "Suspend",
+      "unsuspend": "Unsuspend"
+    }
+  }
+}

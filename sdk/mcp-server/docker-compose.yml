@@ -1,0 +1,29 @@
+# Lassare MCP Server - Docker Compose
+# Easy local setup for self-hosted MCP server
+
+services:
+  lassare-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      # Required: Your Lassare API key
+      - LASSARE_API_KEY=${LASSARE_API_KEY}
+      # Optional: Override defaults
+      - LASSARE_WS_URL=${LASSARE_WS_URL:-wss://ws.lassare.com}
+      - LASSARE_API_URL=${LASSARE_API_URL:-https://api.lassare.com}
+      - MCP_HOST=0.0.0.0
+      - MCP_PORT=8080
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      # Optional: Default project/policy
+      - LASSARE_PROJECT_ID=${LASSARE_PROJECT_ID:-}
+      - LASSARE_POLICY_ID=${LASSARE_POLICY_ID:-}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s

@@ -1,0 +1,42 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+.next/
+dist/
+build/
+out/
+
+# Testing
+coverage/
+
+# Lock files (don't format)
+package-lock.json
+yarn.lock
+pnpm-lock.yaml
+
+# Environment files
+.env*
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+
+# Generated files
+*.min.js
+*.bundle.js
+
+# Public assets
+public/
+
+# Config files
+.eslintrc.json
+.prettierrc.json
+tsconfig.json
+next.config.js

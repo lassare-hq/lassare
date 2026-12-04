@@ -1,0 +1,15 @@
+# Dependencies
+node_modules/
+
+# Build output (TypeScript compiles to dist/)
+dist/
+
+# Compiled JS files in src/ (accidental - should be in dist/)
+src/*.js
+
+# Compiled test files in root
+integration-test.js
+
+# IDE
+.idea/
+*.swp

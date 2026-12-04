@@ -1,0 +1,366 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Lassare Gateway Lambda Functions
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 512
+    Runtime: python3.11
+    Architectures:
+      - x86_64
+    Tracing: PassThrough
+    Environment:
+      Variables:
+        DYNAMODB_TABLE: lassare-main-dev
+        ENVIRONMENT: dev
+        LOG_LEVEL: INFO
+        # Slack OAuth (self-service install) - set per environment
+        SLACK_CLIENT_ID: ''              # From Slack app settings
+        SLACK_CLIENT_SECRET_NAME: lassare/dev/slack-client-secret
+        SLACK_SIGNING_SECRET_NAME: lassare/dev/slack-signing-secret
+        SLACK_BOT_TOKEN_SECRET_PREFIX: lassare/dev/slack/bot-token
+        SLACK_SIGNING_SECRET_PREFIX: lassare/dev/slack/signing-secret
+
+Resources:
+  LassareApiHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-api-dev-handler
+      Description: API Gateway Lambda handler for Lassare (with cold start optimizations)
+      CodeUri: .
+      Handler: src.lambdas.api_handler.lambda_handler
+      Policies:
+        # Gateway's own table (full access)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for API key validation and webhook callbacks
+        # - Query/GetItem: API key validation via bcrypt + GSI1
+        # - Scan: Webhook config lookup by webhook_id (for inbound webhook callbacks)
+        # - UpdateItem: API key last_used_at updates
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+                - dynamodb:UpdateItem
+                - dynamodb:Scan
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+        # Secrets Manager for Slack OAuth (bot tokens, client secret, signing secret)
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+                - secretsmanager:CreateSecret
+                - secretsmanager:PutSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*/slack-*
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*/slack/*
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        # Ensure SAM installs dependencies from requirements.txt
+        PythonRequirements:
+          - requirements.txt
+
+  LassareNotificationWorker:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-api-dev-notification-worker
+      Description: SQS worker for processing notification messages
+      CodeUri: .
+      Handler: src.lambdas.notification_worker.lambda_handler
+      Timeout: 60
+      Environment:
+        Variables:
+          PORTAL_TABLE_NAME: lassare-portal-dev
+          # Required for immediate escalation when all channels fail
+          NOTIFICATION_QUEUE_URL: !Sub https://sqs.${AWS::Region}.amazonaws.com/${AWS::AccountId}/lassare-notifications-dev
+      Policies:
+        # Gateway's own table (full access)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for webhook delivery and Teams auth
+        # - Read: webhook configs, Teams workspace auth
+        # - Write: circuit breaker updates, Teams token refresh
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+        # Secrets Manager for Slack bot tokens and Teams access tokens
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+                - secretsmanager:PutSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*/slack-*
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*/teams-*
+        # SES for email notifications
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: '*'
+        # SQS for sending escalation notifications
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - sqs:SendMessage
+              Resource:
+                - !Sub arn:aws:sqs:${AWS::Region}:${AWS::AccountId}:lassare-notifications-dev
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        # Ensure SAM installs dependencies from requirements.txt
+        PythonRequirements:
+          - requirements.txt
+
+  LassareSlackEventsHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-slack-events-dev
+      Description: Slack interactive events handler for button clicks and modal submissions
+      CodeUri: .
+      Handler: src.lambdas.slack_events.lambda_handler
+      Timeout: 30
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        - DynamoDBCrudPolicy:
+            TableName: lassare-portal-dev
+        # Secrets Manager access for Slack bot tokens
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*
+        # WebSocket push for sending decisions back to agents
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:*/dev/*
+      Environment:
+        Variables:
+          DYNAMODB_TABLE: lassare-main-dev
+          PORTAL_TABLE_NAME: lassare-portal-dev
+          ENVIRONMENT: dev
+          LOG_LEVEL: INFO
+      # Provisioned Concurrency to eliminate cold starts and prevent Slack timeout errors
+      # Cold starts (2.2s) + processing can exceed Slack's 3-second timeout for modal opening
+      # With 1 warm instance, response time stays under 500ms consistently
+      ProvisionedConcurrencyConfig:
+        ProvisionedConcurrentExecutions: 1
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+  LassareSlackDeauthHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-slack-deauth-dev
+      Description: Slack workspace deauthorization handler
+      CodeUri: .
+      Handler: src.lambdas.slack_deauth.lambda_handler
+      Timeout: 30
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+      Environment:
+        Variables:
+          DYNAMODB_TABLE: lassare-main-dev
+          ENVIRONMENT: dev
+          LOG_LEVEL: INFO
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+  # Teams interactive events handler Lambda
+  LassareTeamsEventsHandler:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-teams-events-dev
+      Description: Teams Bot Framework events handler for Adaptive Card button clicks
+      CodeUri: .
+      Handler: src.lambdas.teams_events.lambda_handler
+      Timeout: 30
+      Policies:
+        # Gateway's own table (full access)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for Teams workspace auth
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:Query
+                - dynamodb:UpdateItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+        # Secrets Manager for Teams app credentials and tokens
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+                - secretsmanager:PutSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*/teams-*
+        # CloudWatch for metrics
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - cloudwatch:PutMetricData
+              Resource: '*'
+      Environment:
+        Variables:
+          DYNAMODB_TABLE: lassare-main-dev
+          PORTAL_TABLE_NAME: lassare-portal-dev
+          ENVIRONMENT: dev
+          LOG_LEVEL: INFO
+      # Function URL for Bot Framework endpoint
+      FunctionUrlConfig:
+        AuthType: NONE
+        Cors:
+          AllowOrigins:
+            - '*'
+          AllowMethods:
+            - POST
+          AllowHeaders:
+            - Authorization
+            - Content-Type
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+  # Timeout monitor Lambda with EventBridge schedule
+  LassareTimeoutMonitor:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: lassare-timeout-monitor-dev
+      Description: Scheduled Lambda for monitoring request timeouts, reminders, and escalations
+      CodeUri: .
+      Handler: src.lambdas.timeout_monitor.lambda_handler
+      Timeout: 60
+      MemorySize: 512
+      Policies:
+        # Gateway's own table (full access for reading/updating requests)
+        - DynamoDBCrudPolicy:
+            TableName: lassare-main-dev
+        # Portal table access for company/project settings
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Query
+                - dynamodb:GetItem
+              Resource:
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev
+                - !Sub arn:aws:dynamodb:${AWS::Region}:${AWS::AccountId}:table/lassare-portal-dev/index/GSI1
+        # SES for email notifications (reminders/escalations)
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - ses:SendEmail
+                - ses:SendRawEmail
+              Resource: '*'
+        # Secrets Manager for Slack bot tokens
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - secretsmanager:GetSecretValue
+              Resource:
+                - !Sub arn:aws:secretsmanager:${AWS::Region}:${AWS::AccountId}:secret:lassare/*
+        # WebSocket push for expired request notifications
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action:
+                - execute-api:ManageConnections
+              Resource:
+                - !Sub arn:aws:execute-api:${AWS::Region}:${AWS::AccountId}:*/dev/*
+      Environment:
+        Variables:
+          DYNAMODB_TABLE: lassare-main-dev
+          PORTAL_TABLE_NAME: lassare-portal-dev
+          ENVIRONMENT: dev
+          LOG_LEVEL: INFO
+          # Environment-specific batch size
+          # dev: 100, staging: 100, prod: 1000 (handle higher volume)
+          TIMEOUT_MONITOR_BATCH_SIZE: '100'
+          # WebSocket endpoint for pushing expiry notifications to agents
+          # This is set dynamically by deploy-gateway.yml; placeholder for local dev
+          WEBSOCKET_ENDPOINT: ''
+      # EventBridge schedule - environment-specific frequency
+      # dev: 5 min (lower cost), staging: 2 min, prod: 1 min (faster response)
+      Events:
+        ScheduledTrigger:
+          Type: Schedule
+          Properties:
+            Schedule: rate(5 minutes)
+            Description: Trigger timeout monitor every 5 minutes
+            Enabled: true
+    Metadata:
+      BuildMethod: python3.11
+      BuildProperties:
+        PythonRequirements:
+          - requirements.txt
+
+Outputs:
+  LassareApiHandlerArn:
+    Description: API Handler Lambda Function ARN
+    Value: !GetAtt LassareApiHandler.Arn
+
+  LassareNotificationWorkerArn:
+    Description: Notification Worker Lambda Function ARN
+    Value: !GetAtt LassareNotificationWorker.Arn
+
+  LassareSlackEventsHandlerArn:
+    Description: Slack Events Handler Lambda Function ARN
+    Value: !GetAtt LassareSlackEventsHandler.Arn
+
+  LassareSlackDeauthHandlerArn:
+    Description: Slack Deauth Handler Lambda Function ARN
+    Value: !GetAtt LassareSlackDeauthHandler.Arn
+
+  LassareTimeoutMonitorArn:
+    Description: Timeout Monitor Lambda Function ARN
+    Value: !GetAtt LassareTimeoutMonitor.Arn
+
+  LassareTeamsEventsHandlerArn:
+    Description: Teams Events Handler Lambda Function ARN
+    Value: !GetAtt LassareTeamsEventsHandler.Arn
+
+  LassareTeamsEventsUrl:
+    Description: Teams Events Handler Function URL (for Bot Framework messaging endpoint)
+    Value: !GetAtt LassareTeamsEventsHandlerUrl.FunctionUrl

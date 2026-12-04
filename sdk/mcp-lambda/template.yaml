@@ -1,0 +1,46 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Lassare MCP Server for AWS Lambda
+
+Globals:
+  Function:
+    Timeout: 30
+    Runtime: python3.11
+    MemorySize: 256
+
+Parameters:
+  Environment:
+    Type: String
+    Default: dev
+    AllowedValues:
+      - dev
+      - staging
+      - prod
+
+Resources:
+  MCPFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub lassare-mcp-${Environment}
+      Handler: src.handler.lambda_handler
+      CodeUri: .
+      Description: Lassare MCP server providing ask and pause_for_human tools
+      Environment:
+        Variables:
+          ENVIRONMENT: !Ref Environment
+          # WebSocket URL for SDK
+          GATEWAY_WS_URL: !Sub wss://ws-${Environment}.lassare.com
+          # REST API for status checks
+          GATEWAY_API_URL: !Sub https://api-${Environment}.lassare.com
+          PORTAL_API_URL: !Sub https://portal-api-${Environment}.lassare.com
+      Events:
+        MCPApi:
+          Type: HttpApi
+          Properties:
+            Path: /{proxy+}
+            Method: ANY
+
+Outputs:
+  MCPApiUrl:
+    Description: API Gateway URL for MCP server
+    Value: !Sub https://${ServerlessHttpApi}.execute-api.${AWS::Region}.amazonaws.com

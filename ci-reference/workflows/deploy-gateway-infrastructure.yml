@@ -1,0 +1,189 @@
+name: Deploy Gateway Infrastructure (Terraform)
+
+# Deploys Terraform infrastructure changes for Gateway
+# Runs on infrastructure/** changes or manual trigger
+
+on:
+  # Manual trigger with environment selection
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy'
+        required: true
+        type: choice
+        options:
+          - dev
+          - staging
+          - prod
+        default: dev
+      auto_approve:
+        description: 'Auto-approve Terraform apply (skip manual approval)'
+        required: false
+        type: boolean
+        default: false
+
+  # Auto-trigger on Gateway infrastructure changes
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'infrastructure/**'
+      - '.github/workflows/deploy-gateway-infrastructure.yml'
+
+env:
+  AWS_REGION: us-east-1
+  TF_VERSION: '1.10.0'
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  terraform-plan:
+    name: Terraform Plan
+    runs-on: ubuntu-latest
+    environment: ${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+    outputs:
+      plan_exitcode: ${{ steps.plan.outputs.exitcode }}
+      environment: ${{ steps.env.outputs.environment }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ (github.event.inputs.environment == 'prod' && 'production') || github.event.inputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Determine environment
+        id: env
+        run: |
+          # Use input environment if workflow_dispatch, otherwise default to dev
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            ENVIRONMENT="${{ github.event.inputs.environment }}"
+          else
+            ENVIRONMENT="dev"
+          fi
+          echo "environment=$ENVIRONMENT" >> $GITHUB_OUTPUT
+          echo "Deploying Gateway infrastructure to environment: $ENVIRONMENT"
+
+      - name: Terraform Init
+        working-directory: infrastructure/envs/${{ steps.env.outputs.environment }}
+        run: terraform init -input=false
+
+      - name: Create placeholder Lambda zips
+        run: |
+          # Terraform expects Lambda zip files to exist for validation
+          # Actual code is deployed separately via deploy-gateway.yml
+          mkdir -p dist
+          echo "placeholder" | zip dist/api_handler.zip -
+          echo "placeholder" | zip dist/notification_worker.zip -
+          echo "placeholder" | zip dist/teams_events.zip -
+
+      - name: Terraform Validate
+        working-directory: infrastructure/envs/${{ steps.env.outputs.environment }}
+        run: terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        working-directory: infrastructure/envs/${{ steps.env.outputs.environment }}
+        run: |
+          set +e
+          terraform plan -input=false -out=tfplan -detailed-exitcode
+          EXITCODE=$?
+          echo "exitcode=$EXITCODE" >> $GITHUB_OUTPUT
+          # Exit 0 for no changes (exitcode 0), exit 0 for changes (exitcode 2), fail for errors (exitcode 1)
+          if [ $EXITCODE -eq 1 ]; then
+            exit 1
+          fi
+          exit 0
+
+      - name: Upload Terraform Plan
+        uses: actions/upload-artifact@v4
+        with:
+          name: gateway-tfplan-${{ steps.env.outputs.environment }}
+          path: infrastructure/envs/${{ steps.env.outputs.environment }}/tfplan
+          retention-days: 5
+
+  terraform-apply:
+    name: Terraform Apply
+    needs: terraform-plan
+    runs-on: ubuntu-latest
+    # Run if plan has changes (exitcode 2) OR auto_approve is true
+    if: |
+      (needs.terraform-plan.outputs.plan_exitcode == '2') ||
+      (github.event.inputs.auto_approve == 'true')
+    environment:
+      name: ${{ (needs.terraform-plan.outputs.environment == 'prod' && 'production') || needs.terraform-plan.outputs.environment || 'dev' }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ (needs.terraform-plan.outputs.environment == 'prod' && 'production') || needs.terraform-plan.outputs.environment || 'dev' }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Download Terraform Plan
+        uses: actions/download-artifact@v4
+        with:
+          name: gateway-tfplan-${{ needs.terraform-plan.outputs.environment }}
+          path: infrastructure/envs/${{ needs.terraform-plan.outputs.environment }}
+
+      - name: Create placeholder Lambda zips
+        run: |
+          # Terraform expects Lambda zip files to exist
+          # Actual code is deployed separately via deploy-gateway.yml
+          mkdir -p dist
+          echo "placeholder" | zip dist/api_handler.zip -
+          echo "placeholder" | zip dist/notification_worker.zip -
+          echo "placeholder" | zip dist/teams_events.zip -
+
+      - name: Terraform Init
+        working-directory: infrastructure/envs/${{ needs.terraform-plan.outputs.environment }}
+        run: terraform init -input=false
+
+      - name: Terraform Apply
+        working-directory: infrastructure/envs/${{ needs.terraform-plan.outputs.environment }}
+        run: terraform apply -auto-approve -input=false tfplan
+
+      - name: Get Infrastructure Outputs
+        id: outputs
+        working-directory: infrastructure/envs/${{ needs.terraform-plan.outputs.environment }}
+        run: |
+          echo "api_endpoint=$(terraform output -raw api_endpoint)" >> $GITHUB_OUTPUT
+          echo "dynamodb_table=$(terraform output -raw dynamodb_table_name)" >> $GITHUB_OUTPUT
+          echo "notification_worker=$(terraform output -raw notification_worker_function_name)" >> $GITHUB_OUTPUT
+
+      - name: Deployment Summary
+        run: |
+          echo "## Gateway Infrastructure Deployment - ${{ needs.terraform-plan.outputs.environment }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Terraform apply completed successfully" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Outputs" >> $GITHUB_STEP_SUMMARY
+          echo "- **API Endpoint**: ${{ steps.outputs.outputs.api_endpoint }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **DynamoDB Table**: ${{ steps.outputs.outputs.dynamodb_table }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Notification Worker**: ${{ steps.outputs.outputs.notification_worker }}" >> $GITHUB_STEP_SUMMARY
+
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "## Gateway Infrastructure Deployment Failed" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Check the logs above for error details." >> $GITHUB_STEP_SUMMARY

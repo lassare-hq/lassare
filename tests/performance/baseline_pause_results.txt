@@ -1,0 +1,49 @@
+This is ApacheBench, Version 2.3 <$Revision: 1913912 $>
+Copyright 1996 Adam Twiss, Zeus Technology Ltd, http://www.zeustech.net/
+Licensed to The Apache Software Foundation, http://www.apache.org/
+
+Benchmarking api-dev.lassare.com (be patient).....done
+
+
+Server Software:        
+Server Hostname:        api-dev.lassare.com
+Server Port:            443
+SSL/TLS Protocol:       TLSv1.2,ECDHE-RSA-AES128-GCM-SHA256,2048,128
+Server Temp Key:        ECDH X25519 253 bits
+TLS Server Name:        api-dev.lassare.com
+
+Document Path:          /v1/pause
+Document Length:        67 bytes
+
+Concurrency Level:      5
+Time taken for tests:   35.959 seconds
+Complete requests:      100
+Failed requests:        0
+Non-2xx responses:      100
+Total transferred:      49800 bytes
+Total body sent:        74600
+HTML transferred:       6700 bytes
+Requests per second:    2.78 [#/sec] (mean)
+Time per request:       1797.947 [ms] (mean)
+Time per request:       359.589 [ms] (mean, across all concurrent requests)
+Transfer rate:          1.35 [Kbytes/sec] received
+                        2.03 kb/s sent
+                        3.38 kb/s total
+
+Connection Times (ms)
+              min  mean[+/-sd] median   max
+Connect:      756  797  25.5    792     923
+Processing:   441  899 1772.0    484    9779
+Waiting:      440  898 1772.0    483    9779
+Total:       1213 1695 1772.7   1286   10592
+
+Percentage of the requests served within a certain time (ms)
+  50%   1286
+  66%   1298
+  75%   1315
+  80%   1353
+  90%   1747
+  95%   1794
+  98%  10286
+  99%  10592
+ 100%  10592 (longest request)

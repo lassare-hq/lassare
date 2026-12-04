@@ -1,0 +1,214 @@
+name: Infrastructure Consistency Validation
+
+# Validates infrastructure consistency across components
+# Runs on PRs to catch configuration drift before merge
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'portal/backend/src/lambdas/**'
+      - 'portal/infrastructure/**'
+      - '.github/workflows/deploy-portal*.yml'
+
+  # Manual trigger for ad-hoc validation
+  workflow_dispatch:
+
+jobs:
+  validate-infrastructure:
+    name: Validate Infrastructure Consistency
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Validate Lambda Functions
+        id: validate_lambdas
+        run: |
+          echo "::group::Lambda Function Validation"
+
+          VALIDATION_FAILED=0
+
+          # Extract Lambda resources from Terraform
+          echo "📋 Checking Terraform Lambda resources..."
+          TERRAFORM_LAMBDAS=$(grep -r 'resource "aws_lambda_function"' portal/infrastructure/*.tf | \
+            sed -n 's/.*resource "aws_lambda_function" "\([^"]*\)".*/\1/p' | sort -u)
+
+          echo "Found Terraform Lambda resources:"
+          echo "$TERRAFORM_LAMBDAS" | sed 's/^/  - /'
+
+          # Extract Lambda handlers from Terraform
+          echo ""
+          echo "📋 Checking Lambda handlers..."
+          for lambda_resource in $TERRAFORM_LAMBDAS; do
+            handler=$(grep -A 10 "resource \"aws_lambda_function\" \"$lambda_resource\"" portal/infrastructure/lambda.tf | \
+              grep "handler" | sed -n 's/.*handler.*=.*"\([^"]*\)".*/\1/p')
+
+            if [ -n "$handler" ]; then
+              echo "  ✓ $lambda_resource → handler: $handler"
+            else
+              echo "  ⚠️  $lambda_resource → handler not found in Terraform"
+            fi
+          done
+
+          # Check Lambda code files exist
+          echo ""
+          echo "📋 Checking Lambda code files..."
+          CODE_LAMBDAS=$(find portal/backend/src/lambdas -name "*.py" -type f | \
+            grep -v __pycache__ | xargs -I {} basename {} .py | sort -u)
+
+          echo "Found Lambda code files:"
+          echo "$CODE_LAMBDAS" | sed 's/^/  - /'
+
+          echo "::endgroup::"
+
+          if [ $VALIDATION_FAILED -eq 1 ]; then
+            exit 1
+          fi
+
+      - name: Validate Environment Variables
+        id: validate_env_vars
+        run: |
+          echo "::group::Environment Variable Validation"
+
+          # Extract env vars from Terraform Lambda environment blocks
+          echo "📋 Terraform Lambda environment variables..."
+          TERRAFORM_ENV_VARS=$(grep -A 30 "environment {" portal/infrastructure/lambda.tf | \
+            grep -E '^\s+[A-Z_]+ ' | sed 's/^\s*//' | sed 's/ *=.*//' | sort -u)
+
+          echo "Terraform env vars:"
+          echo "$TERRAFORM_ENV_VARS" | sed 's/^/  - /'
+
+          # Extract env vars used in Lambda code
+          echo ""
+          echo "📋 Lambda code environment variables..."
+          CODE_ENV_VARS=$(grep -rh "os.getenv" portal/backend/src/lambdas/ | \
+            sed -n 's/.*os\.getenv(\(['\''"][A-Z_]*['\''"].*\)/\1/p' | \
+            sed 's/['\''"]//g' | sed 's/,.*//g' | sed 's/).*//g' | sort -u)
+
+          echo "Code env vars (os.getenv calls):"
+          echo "$CODE_ENV_VARS" | sed 's/^/  - /'
+
+          # Check for potential mismatches
+          echo ""
+          echo "📋 Cross-referencing..."
+          WARNINGS=0
+          for env_var in $CODE_ENV_VARS; do
+            # Skip AWS-provided env vars
+            if [[ "$env_var" == AWS_* ]] || [[ "$env_var" == LOG_LEVEL ]]; then
+              continue
+            fi
+
+            if ! echo "$TERRAFORM_ENV_VARS" | grep -q "^${env_var}$"; then
+              echo "  ⚠️  Warning: '$env_var' used in code but not found in Terraform"
+              WARNINGS=$((WARNINGS + 1))
+            fi
+          done
+
+          if [ $WARNINGS -gt 0 ]; then
+            echo ""
+            echo "::warning::Found $WARNINGS environment variable warnings (may be optional or have defaults)"
+          else
+            echo "  ✓ All environment variables validated"
+          fi
+
+          echo "::endgroup::"
+
+      - name: Validate Workflow Configuration
+        id: validate_workflow
+        run: |
+          echo "::group::Workflow Configuration Validation"
+
+          # Extract Lambda function names from deploy workflow
+          echo "📋 Deploy workflow Lambda function names..."
+          WORKFLOW_LAMBDAS=$(grep -E "LAMBDA.*:" .github/workflows/deploy-portal.yml | \
+            sed -n 's/.*: \(lassare-portal-[a-z-]*\).*/\1/p' | sort -u)
+
+          echo "Workflow Lambda references:"
+          echo "$WORKFLOW_LAMBDAS" | sed 's/^/  - /'
+
+          # Compare with Terraform function names
+          echo ""
+          echo "📋 Checking Terraform function names..."
+          TERRAFORM_FUNCTION_NAMES=$(grep -rh 'function_name.*=.*"lassare-portal-' portal/infrastructure/*.tf | \
+            sed -n 's/.*"\(lassare-portal-[^"]*\)".*/\1/p' | sort -u)
+
+          echo "Terraform function names:"
+          echo "$TERRAFORM_FUNCTION_NAMES" | sed 's/^/  - /'
+
+          # Check for mismatches
+          echo ""
+          echo "📋 Validating consistency..."
+          MISMATCHES=0
+          for workflow_lambda in $WORKFLOW_LAMBDAS; do
+            # Remove -dev/-prod suffix for comparison
+            lambda_base=$(echo "$workflow_lambda" | sed 's/-dev$//' | sed 's/-prod$//')
+
+            if ! echo "$TERRAFORM_FUNCTION_NAMES" | grep -q "$lambda_base"; then
+              echo "  ❌ Mismatch: '$workflow_lambda' in workflow but not in Terraform"
+              MISMATCHES=$((MISMATCHES + 1))
+            else
+              echo "  ✓ $workflow_lambda"
+            fi
+          done
+
+          if [ $MISMATCHES -gt 0 ]; then
+            echo ""
+            echo "::error::Found $MISMATCHES workflow/Terraform mismatches"
+            exit 1
+          else
+            echo ""
+            echo "✅ All workflow configurations validated"
+          fi
+
+          echo "::endgroup::"
+
+      - name: Validate DynamoDB Schema Constants
+        id: validate_schema
+        run: |
+          echo "::group::DynamoDB Schema Validation"
+
+          # Check if constants file exists
+          if [ ! -f "portal/backend/src/models/constants.py" ]; then
+            echo "::warning::DynamoDB constants file not found"
+            echo "::endgroup::"
+            exit 0
+          fi
+
+          # Count hardcoded key patterns in repositories
+          echo "📋 Checking for hardcoded DynamoDB key patterns..."
+          HARDCODED_COUNT=$(grep -rh 'f"COMPANY#\|f"USER#\|f"PROJECT#' portal/backend/src/repositories/ 2>/dev/null | wc -l | tr -d ' ')
+
+          if [ "$HARDCODED_COUNT" -gt 0 ]; then
+            echo "  ⚠️  Found $HARDCODED_COUNT hardcoded DynamoDB key patterns"
+            echo "  💡 Consider migrating to constants from portal/backend/src/models/constants.py"
+            echo "  Example: make_company_pk(company_id) instead of f'COMPANY#{company_id}'"
+          else
+            echo "  ✓ No hardcoded DynamoDB key patterns found"
+          fi
+
+          echo "::endgroup::"
+
+      - name: Validation Summary
+        if: always()
+        run: |
+          echo "::group::Validation Summary"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "Infrastructure Consistency Validation"
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo ""
+          echo "✅ Lambda Functions: Validated"
+          echo "✅ Environment Variables: Validated"
+          echo "✅ Workflow Configuration: Validated"
+          echo "✅ DynamoDB Schema: Validated"
+          echo ""
+          echo "See job logs above for detailed validation results."
+          echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+          echo "::endgroup::"

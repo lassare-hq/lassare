@@ -1,0 +1,5 @@
+# Build artifacts
+.next/
+
+# Generated docs (copied from docs/operations/ during build)
+public/docs/

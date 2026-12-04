@@ -1,0 +1,10 @@
+# Lassare Status for Gemini CLI
+
+description = "Show current Lassare mode and dialog settings"
+prompt = """
+Run this command. Do NOT change any settings or add any commentary.
+
+```bash
+.gemini/scripts/lassare-status.sh
+```
+"""

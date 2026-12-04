@@ -1,0 +1,111 @@
+# AWS Amplify Hosting for Lassare Customer Portal Frontend
+# Next.js 15 SSR deployment with automatic builds and deployments
+
+resource "aws_amplify_app" "portal_frontend" {
+  name       = "lassare-portal-${var.environment}"
+  repository = var.github_repository_url
+
+  # Build settings for Next.js 15
+  build_spec = <<-EOT
+    version: 1
+    frontend:
+      phases:
+        preBuild:
+          commands:
+            - cd portal/frontend
+            - npm ci
+        build:
+          commands:
+            - npm run build
+      artifacts:
+        baseDirectory: .next
+        files:
+          - '**/*'
+      cache:
+        paths:
+          - node_modules/**/*
+  EOT
+
+  # Environment variables for frontend
+  environment_variables = {
+    NEXT_PUBLIC_API_URL          = aws_apigatewayv2_stage.portal.invoke_url
+    NEXT_PUBLIC_COGNITO_REGION   = data.aws_region.current.name
+    NEXT_PUBLIC_COGNITO_USER_POOL_ID = aws_cognito_user_pool.portal.id
+    NEXT_PUBLIC_COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.portal_web.id
+    NEXT_PUBLIC_ENVIRONMENT      = var.environment
+  }
+
+  # Custom rewrite rules for Next.js
+  custom_rule {
+    source = "/<*>"
+    status = "404"
+    target = "/index.html"
+  }
+
+  custom_rule {
+    source = "</^[^.]+$|\\.(?!(css|gif|ico|jpg|js|png|txt|svg|woff|ttf|map|json)$)([^.]+$)/>"
+    status = "200"
+    target = "/index.html"
+  }
+
+  # Enable auto branch creation
+  enable_auto_branch_creation = false
+  enable_branch_auto_build    = true
+  enable_branch_auto_deletion = false
+
+  # Platform: Web (for Next.js SSR support)
+  platform = "WEB_COMPUTE"
+
+  tags = {
+    Name        = "lassare-portal-${var.environment}"
+    Environment = var.environment
+    Feature     = "002-customer-portal"
+    ManagedBy   = "Terraform"
+  }
+}
+
+# Branch configuration
+resource "aws_amplify_branch" "main" {
+  app_id      = aws_amplify_app.portal_frontend.id
+  branch_name = var.environment == "prod" ? "main" : var.environment
+
+  enable_auto_build = true
+  framework         = "Next.js - SSR"
+  stage             = var.environment == "prod" ? "PRODUCTION" : "DEVELOPMENT"
+
+  environment_variables = {
+    NEXT_PUBLIC_API_URL          = aws_apigatewayv2_stage.portal.invoke_url
+    NEXT_PUBLIC_COGNITO_REGION   = data.aws_region.current.name
+    NEXT_PUBLIC_COGNITO_USER_POOL_ID = aws_cognito_user_pool.portal.id
+    NEXT_PUBLIC_COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.portal_web.id
+  }
+
+  tags = {
+    Name        = "lassare-portal-${var.environment}-branch"
+    Environment = var.environment
+    Feature     = "002-customer-portal"
+    ManagedBy   = "Terraform"
+  }
+}
+
+# Custom domain (configure after DNS setup)
+# resource "aws_amplify_domain_association" "portal" {
+#   app_id      = aws_amplify_app.portal_frontend.id
+#   domain_name = "portal-${var.environment}.lassare.com"
+#
+#   sub_domain {
+#     branch_name = aws_amplify_branch.main.branch_name
+#     prefix      = ""
+#   }
+# }
+
+# Outputs
+output "amplify_app_id" {
+  description = "Amplify App ID"
+  value       = aws_amplify_app.portal_frontend.id
+}
+
+output "amplify_default_domain" {
+  description = "Amplify default domain for frontend"
+  value       = "https://${aws_amplify_branch.main.branch_name}.${aws_amplify_app.portal_frontend.default_domain}"
+}

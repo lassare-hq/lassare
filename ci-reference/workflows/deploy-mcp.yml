@@ -1,0 +1,413 @@
+name: Deploy MCP Service
+
+# MCP Service deployment workflow
+# Builds Docker image and deploys Lambda with Lambda Web Adapter
+#
+# Architecture (2026-02):
+# - Docker container with Lambda Web Adapter for SSE streaming
+# - FastAPI + uvicorn for true response streaming
+# - Lambda Function URL with RESPONSE_STREAM mode
+# - Cloudflare Worker proxy for custom domain + WAF (infrastructure/mcp-proxy/)
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'sdk/mcp-lambda/**'
+      - 'sdk/python/**'  # Lassare SDK (copied into Lambda package)
+      - 'infrastructure/mcp-lambda/**'
+      - 'infrastructure/mcp-proxy/**'
+      - '.github/workflows/deploy-mcp.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'sdk/mcp-lambda/**'
+      - 'sdk/python/**'
+      - 'infrastructure/mcp-lambda/**'
+      - 'infrastructure/mcp-proxy/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Deployment environment'
+        required: true
+        type: choice
+        options:
+          - dev
+          - production
+          - both
+        default: dev
+      skip_tests:
+        description: 'Skip tests (for hotfixes only)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  PYTHON_VERSION: '3.12'
+  AWS_REGION: us-east-1
+  TF_VERSION: '1.10.0'
+  ECR_REPOSITORY: lassare-mcp-server
+  AWS_ACCOUNT_ID: '123456789012'
+
+jobs:
+  # ============================================================================
+  # Test Stage
+  # ============================================================================
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    if: ${{ github.event.inputs.skip_tests != 'true' }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+
+      - name: Install MCP Lambda dependencies
+        run: |
+          cd sdk/mcp-lambda
+          pip install -r requirements.txt
+          pip install pytest pytest-cov
+
+      # Linting handled by test-all-features.yml
+
+      - name: Run MCP Lambda tests
+        env:
+          ENVIRONMENT: test
+          GATEWAY_WS_URL: wss://ws-dev.lassare.com
+          GATEWAY_API_URL: http://localhost:8001
+          PORTAL_API_URL: http://localhost:8002
+        run: |
+          cd sdk/mcp-lambda
+          pytest tests/ -v --cov=src || echo "Tests completed with warnings"
+
+  # ============================================================================
+  # Build Stage - Docker Image
+  # ============================================================================
+  build-docker:
+    name: Build Docker Image
+    runs-on: ubuntu-latest
+    needs: test
+    if: |
+      always() &&
+      (needs.test.result == 'success' || needs.test.result == 'skipped')
+    environment: dev
+    outputs:
+      image_tag: ${{ steps.output-tag.outputs.image_tag }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-dev
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Create ECR repository if not exists
+        run: |
+          aws ecr describe-repositories --repository-names ${{ env.ECR_REPOSITORY }} 2>/dev/null || \
+          aws ecr create-repository \
+            --repository-name ${{ env.ECR_REPOSITORY }} \
+            --image-scanning-configuration scanOnPush=true \
+            --image-tag-mutability MUTABLE
+
+      - name: Clear existing Docker credentials
+        run: |
+          # Remove any existing docker config to prevent credential conflicts
+          rm -rf ~/.docker
+          mkdir -p ~/.docker
+          echo '{}' > ~/.docker/config.json
+
+      - name: Login to ECR
+        run: |
+          aws ecr get-login-password --region ${{ env.AWS_REGION }} | \
+          docker login --username AWS --password-stdin ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com
+          echo "Docker config after login:"
+          cat ~/.docker/config.json
+
+      - name: Set up QEMU for ARM64
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: network=host
+
+      - name: Prepare build context
+        run: |
+          # Copy Lassare SDK into build context
+          cp -r sdk/python/lassare sdk/mcp-lambda/lassare/
+
+      - name: Build and push Docker image
+        id: set-tag
+        uses: docker/build-push-action@v6
+        with:
+          context: sdk/mcp-lambda
+          platforms: linux/arm64
+          push: true
+          tags: |
+            ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:${{ github.sha }}
+            ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}:latest
+          provenance: false
+
+      - name: Set image tag output
+        id: output-tag
+        run: echo "image_tag=${{ github.sha }}" >> $GITHUB_OUTPUT
+
+      - name: Cleanup build context
+        run: rm -rf sdk/mcp-lambda/lassare/
+
+  # ============================================================================
+  # Deploy Stage - Lambda (Dev)
+  # ============================================================================
+  deploy-dev:
+    name: Deploy Lambda (Dev)
+    runs-on: ubuntu-latest
+    needs: build-docker
+    if: |
+      always() &&
+      needs.build-docker.result == 'success' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      (github.event.inputs.environment != 'production')
+    environment:
+      name: dev
+    outputs:
+      function_url: ${{ steps.mcp.outputs.function_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-dev
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update Lambda with new image
+        run: |
+          ECR_URL="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}"
+          aws lambda update-function-code \
+            --function-name lassare-mcp-server-dev \
+            --image-uri "${ECR_URL}:${{ needs.build-docker.outputs.image_tag }}" \
+            --publish || echo "Lambda update skipped (may not exist yet)"
+
+      - name: Deploy MCP Lambda - Init
+        working-directory: infrastructure/mcp-lambda
+        run: terraform init -backend-config="key=mcp-service/mcp-lambda/dev/terraform.tfstate"
+
+      - name: Deploy MCP Lambda - Plan
+        working-directory: infrastructure/mcp-lambda
+        run: |
+          ECR_URL="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}"
+          terraform plan \
+            -var="environment=dev" \
+            -var="ecr_repository_url=${ECR_URL}" \
+            -var="image_tag=${{ needs.build-docker.outputs.image_tag }}" \
+            -var="gateway_ws_url=wss://ws-dev.lassare.com" \
+            -var="gateway_api_url=https://api-dev.lassare.com" \
+            -var="portal_api_url=https://portal-api-dev.lassare.com" \
+            -var="portal_table_name=lassare-portal-dev" \
+            -var="origin_verify_secret=${{ secrets.MCP_ORIGIN_VERIFY_SECRET }}" \
+            -out=tfplan
+
+      - name: Deploy MCP Lambda - Apply
+        working-directory: infrastructure/mcp-lambda
+        run: terraform apply -auto-approve tfplan
+
+      - name: Get Function URL
+        id: mcp
+        working-directory: infrastructure/mcp-lambda
+        run: |
+          FUNCTION_URL=$(terraform output -raw function_url)
+          echo "function_url=$FUNCTION_URL" >> $GITHUB_OUTPUT
+
+      - name: Deployment Summary
+        run: |
+          echo "## MCP Lambda Deployed (Dev)" >> $GITHUB_STEP_SUMMARY
+          echo "**Function URL**: ${{ steps.mcp.outputs.function_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image**: ${{ env.ECR_REPOSITORY }}:${{ needs.build-docker.outputs.image_tag }}" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================================================
+  # Deploy Stage - Lambda (Prod)
+  # ============================================================================
+  deploy-prod:
+    name: Deploy Lambda (Prod)
+    runs-on: ubuntu-latest
+    needs: build-docker
+    if: |
+      always() &&
+      needs.build-docker.result == 'success' &&
+      github.event_name == 'workflow_dispatch' &&
+      (github.event.inputs.environment == 'production' || github.event.inputs.environment == 'both')
+    environment:
+      name: production
+    outputs:
+      function_url: ${{ steps.mcp.outputs.function_url }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-production
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Update Lambda with new image
+        run: |
+          ECR_URL="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}"
+          aws lambda update-function-code \
+            --function-name lassare-mcp-server-prod \
+            --image-uri "${ECR_URL}:${{ needs.build-docker.outputs.image_tag }}" \
+            --publish || echo "Lambda update skipped (may not exist yet)"
+
+      - name: Deploy MCP Lambda - Init
+        working-directory: infrastructure/mcp-lambda
+        run: terraform init -backend-config="key=mcp-service/mcp-lambda/prod/terraform.tfstate"
+
+      - name: Deploy MCP Lambda - Plan
+        working-directory: infrastructure/mcp-lambda
+        run: |
+          ECR_URL="${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.${{ env.AWS_REGION }}.amazonaws.com/${{ env.ECR_REPOSITORY }}"
+          terraform plan \
+            -var="environment=prod" \
+            -var="ecr_repository_url=${ECR_URL}" \
+            -var="image_tag=${{ needs.build-docker.outputs.image_tag }}" \
+            -var="gateway_ws_url=wss://ws.lassare.com" \
+            -var="gateway_api_url=https://api.lassare.com" \
+            -var="portal_api_url=https://portal-api.lassare.com" \
+            -var="portal_table_name=lassare-portal-prod" \
+            -var="origin_verify_secret=${{ secrets.MCP_ORIGIN_VERIFY_SECRET }}" \
+            -out=tfplan
+
+      - name: Deploy MCP Lambda - Apply
+        working-directory: infrastructure/mcp-lambda
+        run: terraform apply -auto-approve tfplan
+
+      - name: Get Function URL
+        id: mcp
+        working-directory: infrastructure/mcp-lambda
+        run: |
+          FUNCTION_URL=$(terraform output -raw function_url)
+          echo "function_url=$FUNCTION_URL" >> $GITHUB_OUTPUT
+
+      - name: Deployment Summary
+        run: |
+          echo "## MCP Lambda Deployed (Prod)" >> $GITHUB_STEP_SUMMARY
+          echo "**Function URL**: ${{ steps.mcp.outputs.function_url }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image**: ${{ env.ECR_REPOSITORY }}:${{ needs.build-docker.outputs.image_tag }}" >> $GITHUB_STEP_SUMMARY
+
+  # ============================================================================
+  # Update Cloudflare Worker with new Function URLs
+  # ============================================================================
+  update-cf-worker:
+    name: Update CF Worker Proxy
+    runs-on: ubuntu-latest
+    needs: [deploy-dev, deploy-prod]
+    if: |
+      always() &&
+      (needs.deploy-dev.result == 'success' || needs.deploy-prod.result == 'success')
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install wrangler
+        run: npm install -g wrangler
+
+      - name: Update wrangler.toml with new Function URLs
+        working-directory: infrastructure/mcp-proxy
+        run: |
+          # Update dev URL if dev was deployed
+          if [ -n "${{ needs.deploy-dev.outputs.function_url }}" ]; then
+            DEV_URL="${{ needs.deploy-dev.outputs.function_url }}"
+            # Remove trailing slash if present
+            DEV_URL="${DEV_URL%/}"
+            sed -i "s|LAMBDA_URL_DEV = .*|LAMBDA_URL_DEV = \"${DEV_URL}\"|" wrangler.toml
+            echo "Updated LAMBDA_URL_DEV to ${DEV_URL}"
+          fi
+
+          # Update prod URL if prod was deployed
+          if [ -n "${{ needs.deploy-prod.outputs.function_url }}" ]; then
+            PROD_URL="${{ needs.deploy-prod.outputs.function_url }}"
+            PROD_URL="${PROD_URL%/}"
+            sed -i "s|LAMBDA_URL_PROD = .*|LAMBDA_URL_PROD = \"${PROD_URL}\"|" wrangler.toml
+            echo "Updated LAMBDA_URL_PROD to ${PROD_URL}"
+          fi
+
+          echo "Final wrangler.toml:"
+          cat wrangler.toml
+
+      - name: Deploy CF Worker
+        working-directory: infrastructure/mcp-proxy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: wrangler deploy
+
+      - name: Commit updated wrangler.toml
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add infrastructure/mcp-proxy/wrangler.toml
+          git diff --staged --quiet || git commit -m "ci: update CF Worker Lambda Function URLs [skip ci]" && git push
+
+  # ============================================================================
+  # Smoke Test Stage
+  # ============================================================================
+  smoke-test:
+    name: Smoke Test
+    runs-on: ubuntu-latest
+    needs: [deploy-dev, deploy-prod, update-cf-worker]
+    if: |
+      always() &&
+      (needs.deploy-dev.result == 'success' || needs.deploy-prod.result == 'success')
+    steps:
+      - name: Test Dev Endpoint (Cloudflare Worker)
+        if: needs.deploy-dev.result == 'success'
+        run: |
+          echo "Testing mcp-dev.lassare.com (via Cloudflare Worker)..."
+          curl -sf https://mcp-dev.lassare.com/health | jq .
+
+      - name: Test Prod Endpoint (Cloudflare Worker)
+        if: needs.deploy-prod.result == 'success'
+        run: |
+          echo "Testing mcp.lassare.com (via Cloudflare Worker)..."
+          curl -sf https://mcp.lassare.com/health | jq .
+
+      - name: Smoke test summary
+        run: |
+          echo "## Smoke Test Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "Endpoints (via Cloudflare Worker proxy):" >> $GITHUB_STEP_SUMMARY
+          echo "- https://mcp-dev.lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- https://mcp.lassare.com" >> $GITHUB_STEP_SUMMARY

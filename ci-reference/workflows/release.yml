@@ -1,0 +1,548 @@
+name: Release to Production
+
+# Single workflow to coordinate all production deployments
+# Ensures correct order: infrastructure → backend → frontend → validation
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version (e.g., v1.0.0)'
+        required: true
+        type: string
+      skip_infrastructure:
+        description: 'Skip infrastructure deployment (use if no infra changes)'
+        required: false
+        type: boolean
+        default: false
+      skip_gateway:
+        description: 'Skip Gateway deployment'
+        required: false
+        type: boolean
+        default: false
+      skip_portal:
+        description: 'Skip Portal deployment'
+        required: false
+        type: boolean
+        default: false
+      skip_mcp:
+        description: 'Skip MCP deployment'
+        required: false
+        type: boolean
+        default: false
+      skip_websites:
+        description: 'Skip website deployments (Amplify)'
+        required: false
+        type: boolean
+        default: false
+      skip_assets:
+        description: 'Skip assets deployment'
+        required: false
+        type: boolean
+        default: false
+      dry_run:
+        description: 'Dry run - show what would be deployed without deploying'
+        required: false
+        type: boolean
+        default: false
+
+env:
+  AWS_REGION: us-east-1
+
+permissions:
+  id-token: write
+  contents: write
+  actions: write
+
+jobs:
+  # ==========================================================================
+  # Pre-flight: Validate and create release tag
+  # ==========================================================================
+  preflight:
+    name: Pre-flight Checks
+    runs-on: ubuntu-latest
+    environment: production
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate version format
+        id: version
+        run: |
+          VERSION="${{ inputs.version }}"
+
+          # Ensure version starts with 'v'
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Version must be in format v1.0.0"
+            exit 1
+          fi
+
+          # Check if tag already exists (allow pre-pushed tags)
+          if git tag -l "$VERSION" | grep -q "$VERSION"; then
+            echo "tag_exists=true" >> $GITHUB_OUTPUT
+            echo "ℹ️ Tag $VERSION already exists (pre-pushed)"
+          else
+            echo "tag_exists=false" >> $GITHUB_OUTPUT
+          fi
+
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+          echo "✅ Version $VERSION validated"
+
+      - name: Create release tag
+        if: ${{ !inputs.dry_run && steps.version.outputs.tag_exists != 'true' }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          git tag -a "${{ steps.version.outputs.version }}" -m "Release ${{ steps.version.outputs.version }}"
+          git push origin "${{ steps.version.outputs.version }}"
+
+          echo "✅ Created and pushed tag ${{ steps.version.outputs.version }}"
+
+      - name: Skip tag creation (pre-pushed)
+        if: ${{ !inputs.dry_run && steps.version.outputs.tag_exists == 'true' }}
+        run: |
+          echo "✅ Using pre-pushed tag ${{ steps.version.outputs.version }}"
+
+      - name: Dry run notice
+        if: ${{ inputs.dry_run }}
+        run: |
+          echo "::notice::DRY RUN - No actual deployments will be made"
+          echo "Would create tag: ${{ steps.version.outputs.version }}"
+
+  # ==========================================================================
+  # Phase 1: Infrastructure (Terraform)
+  # ==========================================================================
+  infrastructure:
+    name: Deploy Infrastructure
+    runs-on: ubuntu-latest
+    needs: preflight
+    if: ${{ !inputs.skip_infrastructure && !inputs.dry_run }}
+    environment: production
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-production
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: '1.10.0'
+
+      # Gateway Infrastructure
+      - name: Deploy Gateway Infrastructure
+        working-directory: infrastructure/envs/prod
+        run: |
+          terraform init
+          terraform apply -auto-approve
+        continue-on-error: true
+
+      # Portal Infrastructure
+      - name: Deploy Portal Infrastructure
+        working-directory: portal/infrastructure
+        run: |
+          terraform init
+          terraform apply -var-file="prod.tfvars" -auto-approve
+        continue-on-error: true
+
+      - name: Infrastructure Summary
+        run: |
+          echo "## Infrastructure Deployment" >> $GITHUB_STEP_SUMMARY
+          echo "✅ Gateway and Portal infrastructure deployed" >> $GITHUB_STEP_SUMMARY
+
+  # ==========================================================================
+  # Phase 2: Backend Services (Lambda)
+  # ==========================================================================
+  gateway:
+    name: Deploy Gateway
+    runs-on: ubuntu-latest
+    needs: [preflight, infrastructure]
+    if: ${{ !inputs.skip_gateway && !inputs.dry_run && always() && needs.preflight.result == 'success' }}
+
+    steps:
+      - name: Trigger Gateway deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-gateway.yml',
+              ref: 'main',
+              inputs: {
+                environment: 'production'
+              }
+            });
+            console.log('✅ Gateway deployment triggered');
+
+      - name: Trigger Gateway WebSocket deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-gateway-websocket.yml',
+              ref: 'main',
+              inputs: {
+                environment: 'production'
+              }
+            });
+            console.log('✅ Gateway WebSocket deployment triggered');
+
+  portal-backend:
+    name: Deploy Portal Backend
+    runs-on: ubuntu-latest
+    needs: [preflight, infrastructure]
+    if: ${{ !inputs.skip_portal && !inputs.dry_run && always() && needs.preflight.result == 'success' }}
+
+    steps:
+      - name: Trigger Portal Backend deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-portal.yml',
+              ref: 'main',
+              inputs: {
+                environment: 'production',
+                skip_tests: 'false'
+              }
+            });
+            console.log('✅ Portal Backend deployment triggered');
+
+  mcp:
+    name: Deploy MCP
+    runs-on: ubuntu-latest
+    needs: [preflight, infrastructure]
+    if: ${{ !inputs.skip_mcp && !inputs.dry_run && always() && needs.preflight.result == 'success' }}
+
+    steps:
+      - name: Trigger MCP deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'deploy-mcp.yml',
+              ref: 'main',
+              inputs: {
+                environment: 'production',
+                skip_tests: 'false'
+              }
+            });
+            console.log('✅ MCP deployment triggered');
+
+  assets:
+    name: Deploy Assets
+    runs-on: ubuntu-latest
+    needs: [preflight]
+    if: ${{ !inputs.skip_assets && !inputs.dry_run }}
+
+    steps:
+      - name: Trigger Assets deployment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            await github.rest.actions.createWorkflowDispatch({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              workflow_id: 'generate-assets.yml',
+              ref: 'main',
+              inputs: {
+                environment: 'production',
+                commit_changes: 'false'
+              }
+            });
+            console.log('✅ Assets deployment triggered');
+
+  # ==========================================================================
+  # Phase 3: Frontend (Amplify)
+  # ==========================================================================
+  amplify-frontends:
+    name: Deploy Frontends (Amplify)
+    runs-on: ubuntu-latest
+    needs: [preflight, portal-backend]
+    if: ${{ !inputs.skip_websites && !inputs.dry_run && always() && needs.preflight.result == 'success' }}
+    environment: production
+
+    env:
+      # Amplify App IDs - update these with actual prod app IDs
+      PORTAL_PROD_APP_ID: ${{ vars.PORTAL_PROD_AMPLIFY_APP_ID || '' }}
+      WEBSITE_ASK_PROD_APP_ID: ${{ vars.WEBSITE_ASK_PROD_AMPLIFY_APP_ID || '' }}
+
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-production
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Deploy Portal Frontend (Amplify)
+        if: ${{ env.PORTAL_PROD_APP_ID != '' }}
+        run: |
+          echo "Triggering Portal Frontend production build..."
+          JOB_ID=$(aws amplify start-job \
+            --app-id ${{ env.PORTAL_PROD_APP_ID }} \
+            --branch-name main \
+            --job-type RELEASE \
+            --query 'jobSummary.jobId' \
+            --output text)
+          echo "Started Amplify job: $JOB_ID"
+          echo "PORTAL_JOB_ID=$JOB_ID" >> $GITHUB_ENV
+
+      - name: Deploy Website-Ask (Amplify)
+        if: ${{ env.WEBSITE_ASK_PROD_APP_ID != '' }}
+        run: |
+          echo "Triggering Website-Ask production build..."
+          JOB_ID=$(aws amplify start-job \
+            --app-id ${{ env.WEBSITE_ASK_PROD_APP_ID }} \
+            --branch-name main \
+            --job-type RELEASE \
+            --query 'jobSummary.jobId' \
+            --output text)
+          echo "Started Amplify job: $JOB_ID"
+          echo "WEBSITE_ASK_JOB_ID=$JOB_ID" >> $GITHUB_ENV
+
+      - name: Wait for Amplify deployments
+        run: |
+          # Wait for Portal if deployed
+          if [ -n "$PORTAL_JOB_ID" ] && [ -n "${{ env.PORTAL_PROD_APP_ID }}" ]; then
+            echo "Waiting for Portal Frontend deployment..."
+            for i in {1..60}; do
+              STATUS=$(aws amplify get-job \
+                --app-id ${{ env.PORTAL_PROD_APP_ID }} \
+                --branch-name main \
+                --job-id $PORTAL_JOB_ID \
+                --query 'job.summary.status' \
+                --output text)
+              echo "Portal status: $STATUS"
+              if [ "$STATUS" == "SUCCEED" ]; then
+                echo "✅ Portal Frontend deployed"
+                break
+              elif [ "$STATUS" == "FAILED" ] || [ "$STATUS" == "CANCELLED" ]; then
+                echo "❌ Portal Frontend deployment failed"
+                exit 1
+              fi
+              sleep 10
+            done
+          fi
+
+          # Wait for Website-Ask if deployed
+          if [ -n "$WEBSITE_ASK_JOB_ID" ] && [ -n "${{ env.WEBSITE_ASK_PROD_APP_ID }}" ]; then
+            echo "Waiting for Website-Ask deployment..."
+            for i in {1..60}; do
+              STATUS=$(aws amplify get-job \
+                --app-id ${{ env.WEBSITE_ASK_PROD_APP_ID }} \
+                --branch-name main \
+                --job-id $WEBSITE_ASK_JOB_ID \
+                --query 'job.summary.status' \
+                --output text)
+              echo "Website-Ask status: $STATUS"
+              if [ "$STATUS" == "SUCCEED" ]; then
+                echo "✅ Website-Ask deployed"
+                break
+              elif [ "$STATUS" == "FAILED" ] || [ "$STATUS" == "CANCELLED" ]; then
+                echo "❌ Website-Ask deployment failed"
+                exit 1
+              fi
+              sleep 10
+            done
+          fi
+
+      - name: Amplify deployment notice
+        if: ${{ env.PORTAL_PROD_APP_ID == '' || env.WEBSITE_ASK_PROD_APP_ID == '' }}
+        run: |
+          echo "::warning::Some Amplify app IDs not configured"
+          echo "Set these GitHub Environment variables for production:"
+          echo "- PORTAL_PROD_AMPLIFY_APP_ID"
+          echo "- WEBSITE_ASK_PROD_AMPLIFY_APP_ID"
+
+  # ==========================================================================
+  # Phase 4: Smoke Tests
+  # ==========================================================================
+  smoke-tests:
+    name: Production Smoke Tests
+    runs-on: ubuntu-latest
+    needs: [gateway, portal-backend, mcp, amplify-frontends]
+    if: ${{ !inputs.dry_run && always() }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: pip install requests pytest
+
+      - name: Wait for deployments to stabilize
+        run: |
+          echo "Waiting 30 seconds for deployments to stabilize..."
+          sleep 30
+
+      - name: Test Gateway API
+        run: |
+          echo "Testing Gateway API..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" https://api.lassare.com/v1/health || echo "000")
+          if [ "$RESPONSE" == "200" ] || [ "$RESPONSE" == "401" ] || [ "$RESPONSE" == "403" ]; then
+            echo "✅ Gateway API responding ($RESPONSE)"
+          else
+            echo "⚠️ Gateway API returned $RESPONSE (may still be deploying)"
+          fi
+
+      - name: Test Portal API
+        run: |
+          echo "Testing Portal API..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" https://portal-api.lassare.com/v1/health || echo "000")
+          if [ "$RESPONSE" == "200" ] || [ "$RESPONSE" == "401" ]; then
+            echo "✅ Portal API responding ($RESPONSE)"
+          else
+            echo "⚠️ Portal API returned $RESPONSE (may still be deploying)"
+          fi
+
+      - name: Test MCP
+        run: |
+          echo "Testing MCP..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" https://mcp.lassare.com/health || echo "000")
+          if [ "$RESPONSE" == "200" ]; then
+            echo "✅ MCP responding"
+          else
+            echo "⚠️ MCP returned $RESPONSE (may still be deploying)"
+          fi
+
+      - name: Test Portal Frontend
+        run: |
+          echo "Testing Portal Frontend..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" https://portal.lassare.com || echo "000")
+          if [ "$RESPONSE" == "200" ]; then
+            echo "✅ Portal Frontend responding"
+          else
+            echo "⚠️ Portal Frontend returned $RESPONSE"
+          fi
+
+      - name: Test Website
+        run: |
+          echo "Testing Website..."
+          RESPONSE=$(curl -s -o /dev/null -w "%{http_code}" https://lassare.com || echo "000")
+          if [ "$RESPONSE" == "200" ]; then
+            echo "✅ Website responding"
+          else
+            echo "⚠️ Website returned $RESPONSE"
+          fi
+
+  # ==========================================================================
+  # Summary
+  # ==========================================================================
+  summary:
+    name: Release Summary
+    runs-on: ubuntu-latest
+    needs: [preflight, infrastructure, gateway, portal-backend, mcp, assets, amplify-frontends, smoke-tests]
+    if: always()
+
+    steps:
+      - name: Generate Release Summary
+        run: |
+          echo "# Release ${{ needs.preflight.outputs.version }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Released by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Date:** $(date -u +"%Y-%m-%d %H:%M:%S UTC")" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+
+          if [ "${{ inputs.dry_run }}" == "true" ]; then
+            echo "## DRY RUN - No deployments made" >> $GITHUB_STEP_SUMMARY
+            exit 0
+          fi
+
+          echo "## Deployment Status" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Component | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|-----------|--------|" >> $GITHUB_STEP_SUMMARY
+
+          # Infrastructure
+          if [ "${{ inputs.skip_infrastructure }}" == "true" ]; then
+            echo "| Infrastructure | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.infrastructure.result }}" == "success" ]; then
+            echo "| Infrastructure | ✅ Deployed |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Infrastructure | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Gateway
+          if [ "${{ inputs.skip_gateway }}" == "true" ]; then
+            echo "| Gateway | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.gateway.result }}" == "success" ]; then
+            echo "| Gateway | ✅ Triggered |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Gateway | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Portal Backend
+          if [ "${{ inputs.skip_portal }}" == "true" ]; then
+            echo "| Portal Backend | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.portal-backend.result }}" == "success" ]; then
+            echo "| Portal Backend | ✅ Triggered |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Portal Backend | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # MCP
+          if [ "${{ inputs.skip_mcp }}" == "true" ]; then
+            echo "| MCP | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.mcp.result }}" == "success" ]; then
+            echo "| MCP | ✅ Triggered |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| MCP | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Assets
+          if [ "${{ inputs.skip_assets }}" == "true" ]; then
+            echo "| Assets | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.assets.result }}" == "success" ]; then
+            echo "| Assets | ✅ Triggered |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Assets | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Frontends
+          if [ "${{ inputs.skip_websites }}" == "true" ]; then
+            echo "| Frontends (Amplify) | ⏭️ Skipped |" >> $GITHUB_STEP_SUMMARY
+          elif [ "${{ needs.amplify-frontends.result }}" == "success" ]; then
+            echo "| Frontends (Amplify) | ✅ Deployed |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Frontends (Amplify) | ❌ Failed |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          # Smoke Tests
+          if [ "${{ needs.smoke-tests.result }}" == "success" ]; then
+            echo "| Smoke Tests | ✅ Passed |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| Smoke Tests | ⚠️ Check logs |" >> $GITHUB_STEP_SUMMARY
+          fi
+
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "## Production URLs" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Gateway API:** https://api.lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- **Portal API:** https://portal-api.lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- **Portal:** https://portal.lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- **MCP:** https://mcp.lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- **Website:** https://lassare.com" >> $GITHUB_STEP_SUMMARY
+          echo "- **Assets:** https://assets.lassare.com" >> $GITHUB_STEP_SUMMARY

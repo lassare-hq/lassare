@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "hooks": {
+    "beforeShellExecution": [
+      {
+        "command": ".cursor/hooks/permission-approve.sh",
+        "timeout": 900
+      }
+    ],
+    "stop": [
+      {
+        "command": ".cursor/hooks/stop-notify.sh",
+        "timeout": 900
+      }
+    ]
+  }
+}

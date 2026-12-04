@@ -1,0 +1,186 @@
+# MkDocs Configuration for Lassare Documentation
+
+site_name: Lassare Documentation
+site_url: https://docs.lassare.com
+site_description: Human-in-the-Loop middleware for AI agents
+site_author: Lassare Team
+
+# Repository
+repo_url: https://github.com/lassare-hq/lassare
+repo_name: lassare-hq/lassare
+edit_uri: ""
+
+# Docs directory
+docs_dir: docs
+
+# Copyright
+copyright: Copyright &copy; 2025-2026 Lassare
+
+# Theme
+theme:
+  name: material
+  language: en
+
+  # Colors — using custom CSS for brand colors (black + red)
+  palette:
+    # Light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+
+    # Dark mode
+    - scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+  # Features
+  features:
+    - announce.dismiss
+    - content.code.annotate
+    - content.code.copy
+    - content.tabs.link
+    - content.tooltips
+    - header.autohide
+    - navigation.expand
+    - navigation.footer
+    - navigation.indexes
+    - navigation.instant
+    - navigation.instant.prefetch
+    - navigation.instant.progress
+    - navigation.path
+    - navigation.sections
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.top
+    - navigation.tracking
+    - search.highlight
+    - search.share
+    - search.suggest
+    - toc.follow
+
+  # Fonts
+  font:
+    text: Roboto
+    code: Roboto Mono
+
+  # Icons
+  icon:
+    repo: fontawesome/brands/github
+
+# Navigation
+nav:
+  - Home: index.md
+
+  - Getting Started:
+    - Getting Started: getting-started/quickstart.md
+
+  - API Reference:
+    - Overview: api/overview.md
+    - Complete Reference: api/reference.md
+
+  - SDK Libraries:
+    - Python SDK: sdks/python.md
+    - JavaScript SDK: sdks/javascript.md
+
+  - Guides:
+    - Authentication & Security: guides/security.md
+    - Policy Configuration: guides/policy-configuration.md
+    - Approvers: guides/approvers.md
+    - Slack Notifications: guides/slack-notifications.md
+    - Email Notifications: guides/email-notifications.md
+    - Teams Notifications: guides/teams-notifications.md
+    - Webhook Approvers: guides/system-approvers.md
+    - Agent Callbacks: guides/webhooks.md
+    - MCP Ask Tool: guides/mcp-ask-tool.md
+    - Environment Management: guides/environment-management.md
+    - Rate Limits: guides/rate-limits.md
+    - Audit Trail & Compliance: guides/audit-trail.md
+    - Troubleshooting: guides/troubleshooting.md
+
+  - FAQ: faq.md
+
+# Plugins
+plugins:
+  - search:
+      separator: '[\s\-,:!=\[\]()"`/]+|\.(?!\d)|&[lg]t;|(?!\b)(?=[A-Z][a-z])'
+  - minify:
+      minify_html: true
+
+# Markdown Extensions
+markdown_extensions:
+  # Python Markdown
+  - abbr
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - toc:
+      permalink: true
+      permalink_title: Anchor link to this section
+
+  # Python Markdown Extensions
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.betterem:
+      smart_enable: all
+  - pymdownx.caret
+  - pymdownx.details
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.smartsymbols
+  - pymdownx.snippets:
+      auto_append:
+        - includes/abbreviations.md
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+      combine_header_slug: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds:
+          case: lower
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tilde
+
+# Extra CSS
+extra_css:
+  - stylesheets/extra.css
+
+# Extra JavaScript
+extra_javascript:
+  - javascripts/extra.js
+
+# Extra
+extra:
+  # Social links
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/lassare-hq
+    - icon: fontawesome/solid/envelope
+      link: mailto:support@lassare.com
+
+  # Generator notice
+  generator: false
+
+# Watch
+watch:
+  - docs/

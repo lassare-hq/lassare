@@ -1,0 +1,61 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.16/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.16",
+  "version": "1.0.0",
+  "id": "{{MICROSOFT_APP_ID}}",
+  "packageName": "com.lassare.approvals",
+  "developer": {
+    "name": "Lassare",
+    "websiteUrl": "https://lassare.com",
+    "privacyUrl": "https://lassare.com/en/privacy",
+    "termsOfUseUrl": "https://lassare.com/en/terms"
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "name": {
+    "short": "Lassare Approvals",
+    "full": "Lassare Approval Notifications"
+  },
+  "description": {
+    "short": "Receive and respond to approval requests",
+    "full": "Lassare Approvals delivers human-in-the-loop approval requests directly to Microsoft Teams. Approve or reject requests with a single click using interactive Adaptive Cards. Perfect for AI agent oversight, deployment approvals, financial transactions, and any workflow requiring human authorization."
+  },
+  "accentColor": "#4F46E5",
+  "bots": [
+    {
+      "botId": "{{MICROSOFT_APP_ID}}",
+      "scopes": ["personal", "team"],
+      "supportsFiles": false,
+      "isNotificationOnly": false,
+      "commandLists": [
+        {
+          "scopes": ["personal"],
+          "commands": [
+            {
+              "title": "help",
+              "description": "Show help information"
+            },
+            {
+              "title": "status",
+              "description": "Check your pending approval requests"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "permissions": [
+    "identity",
+    "messageTeamMembers"
+  ],
+  "validDomains": [
+    "api.lassare.com",
+    "portal.lassare.com"
+  ],
+  "webApplicationInfo": {
+    "id": "{{MICROSOFT_APP_ID}}",
+    "resource": "api://lassare.com/{{MICROSOFT_APP_ID}}"
+  }
+}

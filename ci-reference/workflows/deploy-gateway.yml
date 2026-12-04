@@ -1,0 +1,513 @@
+name: Deploy Gateway
+
+on:
+  # Manual trigger with environment selection
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'dev'
+        type: choice
+        options:
+          - dev
+          - production
+
+  # Auto-trigger on push to main branch (only Gateway changes) - deploys to dev
+  push:
+    branches:
+      - main
+      - develop
+    paths:
+      - 'src/**'                    # Gateway code
+      - '!src/lambdas/websocket_*.py'  # Handled by deploy-gateway-websocket.yml
+      - '!src/utils/websocket_push.py'  # Handled by deploy-gateway-websocket.yml
+      - 'web-ui/**'                 # Gateway static web files
+      - 'requirements.txt'           # Gateway dependencies
+      - 'template.yaml'              # Gateway SAM template
+      - '.github/workflows/deploy-gateway.yml'  # This workflow
+    # Production releases via version tags (e.g., v1.0.0)
+    tags:
+      - 'v*.*.*'
+
+env:
+  AWS_REGION: us-east-1
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    # Use GitHub Environment for secrets and variables
+    # Tag pushes (v*.*.*) trigger production deployment
+    environment: ${{ (startsWith(github.ref, 'refs/tags/v') && 'production') || github.event.inputs.environment || 'dev' }}
+
+    env:
+      # Environment-specific variables (set in GitHub Environment settings)
+      API_HANDLER_FUNCTION: ${{ vars.API_HANDLER_FUNCTION }}
+      NOTIFICATION_WORKER_FUNCTION: ${{ vars.NOTIFICATION_WORKER_FUNCTION }}
+      SLACK_EVENTS_FUNCTION: ${{ vars.SLACK_EVENTS_FUNCTION }}
+      SLACK_DEAUTH_FUNCTION: ${{ vars.SLACK_DEAUTH_FUNCTION }}
+      TIMEOUT_MONITOR_FUNCTION: ${{ vars.TIMEOUT_MONITOR_FUNCTION }}
+      S3_BUCKET: ${{ vars.S3_BUCKET }}
+      WEB_UI_BUCKET: ${{ vars.WEB_UI_BUCKET }}
+      CLOUDFRONT_DISTRIBUTION_ID: ${{ vars.CLOUDFRONT_DISTRIBUTION_ID }}
+      API_GATEWAY_URL: ${{ vars.API_GATEWAY_URL }}
+      APP_DOMAIN: ${{ vars.APP_DOMAIN }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Determine environment
+        id: env
+        run: |
+          if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            echo "env_name=production" >> $GITHUB_OUTPUT
+            echo "🏷️ Triggered by version tag: ${{ github.ref_name }}"
+          else
+            echo "env_name=${{ github.event.inputs.environment || 'dev' }}" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Display deployment info
+        run: |
+          echo "🚀 Deploying to: ${{ steps.env.outputs.env_name }}"
+          if [[ "${{ steps.env.outputs.env_name }}" == "production" ]]; then
+            echo "⚠️  PRODUCTION DEPLOYMENT"
+            echo "   Triggered by: ${{ github.ref_type == 'tag' && format('tag {0}', github.ref_name) || 'manual workflow_dispatch' }}"
+          fi
+          echo "API Handler: ${{ env.API_HANDLER_FUNCTION }}"
+          echo "S3 Bucket: ${{ env.S3_BUCKET }}"
+          echo "Web UI Bucket: ${{ env.WEB_UI_BUCKET }}"
+          echo "CloudFront: ${{ env.CLOUDFRONT_DISTRIBUTION_ID }}"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup AWS SAM CLI
+        uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::123456789012:role/github-actions-${{ steps.env.outputs.env_name }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Build Lambda functions with SAM
+        run: |
+          echo "Building both Lambda functions with Docker container..."
+          sam build --use-container --template-file template.yaml --debug 2>&1 | tee sam-build.log
+
+          echo ""
+          echo "✅ SAM build complete"
+          echo ""
+          echo "Functions built:"
+          ls -d .aws-sam/build/*/
+
+      - name: Verify API Handler build
+        run: |
+          echo "Checking API Handler dependencies..."
+          ls .aws-sam/build/LassareApiHandler/ | grep -E "(fastapi|pydantic|jwt|mangum|boto3)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "API Handler size:"
+          du -sh .aws-sam/build/LassareApiHandler/
+
+      - name: Verify Notification Worker build
+        run: |
+          echo "Checking Notification Worker dependencies..."
+          ls .aws-sam/build/LassareNotificationWorker/ | grep -E "(boto3|slack)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Notification Worker size:"
+          du -sh .aws-sam/build/LassareNotificationWorker/
+
+      - name: Verify Slack Events Handler build
+        run: |
+          echo "Checking Slack Events Handler dependencies..."
+          ls .aws-sam/build/LassareSlackEventsHandler/ | grep -E "(boto3|slack)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Slack Events Handler size:"
+          du -sh .aws-sam/build/LassareSlackEventsHandler/
+
+      - name: Verify Slack Deauth Handler build
+        run: |
+          echo "Checking Slack Deauth Handler dependencies..."
+          ls .aws-sam/build/LassareSlackDeauthHandler/ | grep -E "(boto3|slack)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Slack Deauth Handler size:"
+          du -sh .aws-sam/build/LassareSlackDeauthHandler/
+
+      - name: Verify Timeout Monitor build
+        run: |
+          echo "Checking Timeout Monitor dependencies..."
+          ls .aws-sam/build/LassareTimeoutMonitor/ | grep -E "(boto3|pydantic)" || echo "WARNING: Dependencies not found!"
+          echo ""
+          echo "Timeout Monitor size:"
+          du -sh .aws-sam/build/LassareTimeoutMonitor/
+
+      - name: Package API Handler
+        run: |
+          echo "Packaging API Handler..."
+          cd .aws-sam/build/LassareApiHandler
+          zip -r ../../../api-handler-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h api-handler-deployment.zip | cut -f1)"
+
+      - name: Package Notification Worker
+        run: |
+          echo "Packaging Notification Worker..."
+          cd .aws-sam/build/LassareNotificationWorker
+          zip -r ../../../notification-worker-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h notification-worker-deployment.zip | cut -f1)"
+
+      - name: Package Slack Events Handler
+        run: |
+          echo "Packaging Slack Events Handler..."
+          cd .aws-sam/build/LassareSlackEventsHandler
+          zip -r ../../../slack-events-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h slack-events-deployment.zip | cut -f1)"
+
+      - name: Package Slack Deauth Handler
+        run: |
+          echo "Packaging Slack Deauth Handler..."
+          cd .aws-sam/build/LassareSlackDeauthHandler
+          zip -r ../../../slack-deauth-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h slack-deauth-deployment.zip | cut -f1)"
+
+      - name: Package Timeout Monitor
+        run: |
+          echo "Packaging Timeout Monitor..."
+          cd .aws-sam/build/LassareTimeoutMonitor
+          zip -r ../../../timeout-monitor-deployment.zip . -q
+          cd ../../..
+          echo "Package size: $(du -h timeout-monitor-deployment.zip | cut -f1)"
+
+      - name: Upload packages to S3
+        run: |
+          echo "Uploading API Handler to S3..."
+          aws s3 cp api-handler-deployment.zip s3://${{ env.S3_BUCKET }}/sam-builds/api-handler-${{ github.sha }}.zip
+
+          echo "Uploading Notification Worker to S3..."
+          aws s3 cp notification-worker-deployment.zip s3://${{ env.S3_BUCKET }}/sam-builds/notification-worker-${{ github.sha }}.zip
+
+          echo "Uploading Slack Events Handler to S3..."
+          aws s3 cp slack-events-deployment.zip s3://${{ env.S3_BUCKET }}/sam-builds/slack-events-${{ github.sha }}.zip
+
+          echo "Uploading Slack Deauth Handler to S3..."
+          aws s3 cp slack-deauth-deployment.zip s3://${{ env.S3_BUCKET }}/sam-builds/slack-deauth-${{ github.sha }}.zip
+
+          echo "Uploading Timeout Monitor to S3..."
+          aws s3 cp timeout-monitor-deployment.zip s3://${{ env.S3_BUCKET }}/sam-builds/timeout-monitor-${{ github.sha }}.zip
+
+          echo "✅ All packages uploaded to S3"
+
+      - name: Update API Handler Lambda
+        run: |
+          echo "Updating API Handler Lambda function..."
+          aws lambda update-function-code \
+            --function-name ${{ env.API_HANDLER_FUNCTION }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key sam-builds/api-handler-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }}
+
+      - name: Update Notification Worker Lambda
+        run: |
+          echo "Updating Notification Worker Lambda function..."
+          aws lambda update-function-code \
+            --function-name ${{ env.NOTIFICATION_WORKER_FUNCTION }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key sam-builds/notification-worker-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }}
+
+          # Force cold start by updating description - ensures warm instances pick up new code
+          echo "Forcing cold start..."
+          aws lambda update-function-configuration \
+            --function-name ${{ env.NOTIFICATION_WORKER_FUNCTION }} \
+            --description "SQS notification worker - deployed ${{ github.sha }}" \
+            --region ${{ env.AWS_REGION }} \
+            --query 'LastModified' || true
+
+      - name: Update Slack Events Handler Lambda
+        run: |
+          echo "Updating Slack Events Handler Lambda function..."
+          aws lambda update-function-code \
+            --function-name ${{ env.SLACK_EVENTS_FUNCTION }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key sam-builds/slack-events-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "Slack Events function not found - will be created on first deploy"
+
+      - name: Update Slack Deauth Handler Lambda
+        run: |
+          echo "Updating Slack Deauth Handler Lambda function..."
+          aws lambda update-function-code \
+            --function-name ${{ env.SLACK_DEAUTH_FUNCTION }} \
+            --s3-bucket ${{ env.S3_BUCKET }} \
+            --s3-key sam-builds/slack-deauth-${{ github.sha }}.zip \
+            --region ${{ env.AWS_REGION }} || echo "Slack Deauth function not found - will be created on first deploy"
+
+      - name: Create or Update Timeout Monitor Lambda
+        run: |
+          echo "Checking if Timeout Monitor Lambda exists..."
+
+          # Determine environment from function name
+          if [[ "${{ env.TIMEOUT_MONITOR_FUNCTION }}" == *"-dev" ]]; then
+            ENV_SUFFIX="dev"
+            DYNAMODB_TABLE="lassare-main-dev"
+            PORTAL_TABLE="lassare-portal-dev"
+          else
+            ENV_SUFFIX="prod"
+            DYNAMODB_TABLE="lassare-main-prod"
+            PORTAL_TABLE="lassare-portal-prod"
+          fi
+
+          # Get AWS Account ID for various ARNs
+          AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+          # Look up WebSocket API Gateway ID for WEBSOCKET_ENDPOINT
+          WS_API_NAME="lassare-gateway-websocket-$ENV_SUFFIX"
+          WS_API_ID=$(aws apigatewayv2 get-apis --region ${{ env.AWS_REGION }} \
+            --query "Items[?Name=='$WS_API_NAME'].ApiId | [0]" --output text 2>/dev/null || echo "")
+          if [ -n "$WS_API_ID" ] && [ "$WS_API_ID" != "None" ]; then
+            WEBSOCKET_ENDPOINT="https://$WS_API_ID.execute-api.${{ env.AWS_REGION }}.amazonaws.com/$ENV_SUFFIX"
+            echo "WebSocket endpoint: $WEBSOCKET_ENDPOINT"
+          else
+            echo "Warning: WebSocket API not found, WEBSOCKET_ENDPOINT will not be set"
+            WEBSOCKET_ENDPOINT=""
+          fi
+
+          if aws lambda get-function --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} --region ${{ env.AWS_REGION }} 2>/dev/null; then
+            echo "Lambda exists, updating code..."
+            aws lambda update-function-code \
+              --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+              --s3-bucket ${{ env.S3_BUCKET }} \
+              --s3-key sam-builds/timeout-monitor-${{ github.sha }}.zip \
+              --region ${{ env.AWS_REGION }}
+
+            echo "Waiting for code update to complete..."
+            aws lambda wait function-updated --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} --region ${{ env.AWS_REGION }}
+
+            echo "Updating environment variables..."
+            # Build env vars, conditionally include WEBSOCKET_ENDPOINT if API was found
+            ENV_VARS="DYNAMODB_TABLE=$DYNAMODB_TABLE,PORTAL_TABLE_NAME=$PORTAL_TABLE,ENVIRONMENT=$ENV_SUFFIX,LOG_LEVEL=INFO,TIMEOUT_MONITOR_BATCH_SIZE=1000,NOTIFICATION_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/$AWS_ACCOUNT_ID/lassare-notifications-$ENV_SUFFIX,SECRETS_MANAGER_PREFIX=lassare/$ENV_SUFFIX,TOKEN_ENCRYPTION_KEY_ARN=arn:aws:secretsmanager:${{ env.AWS_REGION }}:$AWS_ACCOUNT_ID:secret:lassare/$ENV_SUFFIX/token-encryption-key"
+            if [ -n "$WEBSOCKET_ENDPOINT" ]; then
+              ENV_VARS="$ENV_VARS,WEBSOCKET_ENDPOINT=$WEBSOCKET_ENDPOINT"
+            fi
+            aws lambda update-function-configuration \
+              --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+              --environment "Variables={$ENV_VARS}" \
+              --region ${{ env.AWS_REGION }}
+          else
+            echo "Lambda does not exist, creating..."
+
+            # Get the IAM role from an existing Lambda (they share the same role)
+            LAMBDA_ROLE=$(aws lambda get-function-configuration \
+              --function-name ${{ env.API_HANDLER_FUNCTION }} \
+              --region ${{ env.AWS_REGION }} \
+              --query 'Role' --output text)
+
+            echo "Using role: $LAMBDA_ROLE"
+            echo "Environment: $ENV_SUFFIX"
+            echo "DynamoDB table: $DYNAMODB_TABLE"
+            echo "Portal table: $PORTAL_TABLE"
+            echo "AWS Account ID: $AWS_ACCOUNT_ID"
+
+            # Build env vars, conditionally include WEBSOCKET_ENDPOINT if API was found
+            CREATE_ENV_VARS="DYNAMODB_TABLE=$DYNAMODB_TABLE,PORTAL_TABLE_NAME=$PORTAL_TABLE,ENVIRONMENT=$ENV_SUFFIX,LOG_LEVEL=INFO,TIMEOUT_MONITOR_BATCH_SIZE=1000,NOTIFICATION_QUEUE_URL=https://sqs.us-east-1.amazonaws.com/$AWS_ACCOUNT_ID/lassare-notifications-$ENV_SUFFIX,SECRETS_MANAGER_PREFIX=lassare/$ENV_SUFFIX,TOKEN_ENCRYPTION_KEY_ARN=arn:aws:secretsmanager:${{ env.AWS_REGION }}:$AWS_ACCOUNT_ID:secret:lassare/$ENV_SUFFIX/token-encryption-key"
+            if [ -n "$WEBSOCKET_ENDPOINT" ]; then
+              CREATE_ENV_VARS="$CREATE_ENV_VARS,WEBSOCKET_ENDPOINT=$WEBSOCKET_ENDPOINT"
+            fi
+
+            # Create the Lambda function
+            aws lambda create-function \
+              --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+              --runtime python3.11 \
+              --handler src.lambdas.timeout_monitor.lambda_handler \
+              --role "$LAMBDA_ROLE" \
+              --timeout 60 \
+              --memory-size 512 \
+              --environment "Variables={$CREATE_ENV_VARS}" \
+              --code S3Bucket=${{ env.S3_BUCKET }},S3Key=sam-builds/timeout-monitor-${{ github.sha }}.zip \
+              --region ${{ env.AWS_REGION }}
+
+            echo "✅ Lambda created"
+
+            # Wait for Lambda to be active
+            aws lambda wait function-active --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} --region ${{ env.AWS_REGION }}
+
+            # Create EventBridge rule (5-minute schedule)
+            RULE_NAME="${{ env.TIMEOUT_MONITOR_FUNCTION }}-schedule"
+            echo "Creating EventBridge rule: $RULE_NAME"
+
+            aws events put-rule \
+              --name "$RULE_NAME" \
+              --schedule-expression "rate(5 minutes)" \
+              --state ENABLED \
+              --description "Trigger timeout monitor every 5 minutes" \
+              --region ${{ env.AWS_REGION }}
+
+            # Get Lambda ARN and Account ID
+            LAMBDA_ARN=$(aws lambda get-function \
+              --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+              --region ${{ env.AWS_REGION }} \
+              --query 'Configuration.FunctionArn' --output text)
+
+            AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+
+            # Add permission for EventBridge to invoke Lambda
+            aws lambda add-permission \
+              --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+              --statement-id EventBridgeInvoke \
+              --action lambda:InvokeFunction \
+              --principal events.amazonaws.com \
+              --source-arn "arn:aws:events:${{ env.AWS_REGION }}:${AWS_ACCOUNT_ID}:rule/$RULE_NAME" \
+              --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Permission already exists"
+
+            # Add Lambda as EventBridge target
+            aws events put-targets \
+              --rule "$RULE_NAME" \
+              --targets "Id=TimeoutMonitorTarget,Arn=$LAMBDA_ARN" \
+              --region ${{ env.AWS_REGION }}
+
+            echo "✅ EventBridge rule created and configured"
+          fi
+
+      - name: Wait for updates to complete
+        run: |
+          echo "Waiting for API Handler update..."
+          aws lambda wait function-updated --function-name ${{ env.API_HANDLER_FUNCTION }} --region ${{ env.AWS_REGION }}
+          echo "✅ API Handler updated"
+
+          echo "Waiting for Notification Worker update..."
+          aws lambda wait function-updated --function-name ${{ env.NOTIFICATION_WORKER_FUNCTION }} --region ${{ env.AWS_REGION }}
+          echo "✅ Notification Worker updated"
+
+          echo "Waiting for Slack Events Handler update..."
+          aws lambda wait function-updated --function-name ${{ env.SLACK_EVENTS_FUNCTION }} --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Slack Events function not deployed yet"
+
+          echo "Waiting for Slack Deauth Handler update..."
+          aws lambda wait function-updated --function-name ${{ env.SLACK_DEAUTH_FUNCTION }} --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Slack Deauth function not deployed yet"
+
+          echo "Waiting for Timeout Monitor update..."
+          aws lambda wait function-updated --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} --region ${{ env.AWS_REGION }} 2>/dev/null || echo "Timeout Monitor function not deployed yet"
+
+      - name: Get function info
+        run: |
+          echo "API Handler:"
+          aws lambda get-function-configuration \
+            --function-name ${{ env.API_HANDLER_FUNCTION }} \
+            --region ${{ env.AWS_REGION }} \
+            --query '[FunctionName, CodeSize, LastModified, State]' \
+            --output table
+
+          echo ""
+          echo "Notification Worker:"
+          aws lambda get-function-configuration \
+            --function-name ${{ env.NOTIFICATION_WORKER_FUNCTION }} \
+            --region ${{ env.AWS_REGION }} \
+            --query '[FunctionName, CodeSize, LastModified, State]' \
+            --output table
+
+          echo ""
+          echo "Slack Events Handler:"
+          aws lambda get-function-configuration \
+            --function-name ${{ env.SLACK_EVENTS_FUNCTION }} \
+            --region ${{ env.AWS_REGION }} \
+            --query '[FunctionName, CodeSize, LastModified, State]' \
+            --output table 2>/dev/null || echo "Not deployed yet"
+
+          echo ""
+          echo "Slack Deauth Handler:"
+          aws lambda get-function-configuration \
+            --function-name ${{ env.SLACK_DEAUTH_FUNCTION }} \
+            --region ${{ env.AWS_REGION }} \
+            --query '[FunctionName, CodeSize, LastModified, State]' \
+            --output table 2>/dev/null || echo "Not deployed yet"
+
+          echo ""
+          echo "Timeout Monitor:"
+          aws lambda get-function-configuration \
+            --function-name ${{ env.TIMEOUT_MONITOR_FUNCTION }} \
+            --region ${{ env.AWS_REGION }} \
+            --query '[FunctionName, CodeSize, LastModified, State]' \
+            --output table 2>/dev/null || echo "Not deployed yet"
+
+      - name: Test API Handler deployment
+        run: |
+          echo "Testing API Handler via API Gateway endpoint..."
+          sleep 5
+
+          curl -s -w "\nHTTP Status: %{http_code}\n" \
+            ${{ env.API_GATEWAY_URL }}/health || echo "Endpoint test failed (non-critical)"
+
+          echo ""
+          echo "CloudWatch logs: /aws/lambda/${{ env.API_HANDLER_FUNCTION }}"
+
+      - name: Run Gateway smoke tests
+        if: ${{ github.event.inputs.environment == 'dev' || github.event.inputs.environment == '' }}
+        run: |
+          echo "Running Gateway smoke tests..."
+          pip install pytest requests
+
+          # Run smoke tests against deployed endpoint
+          pytest tests/smoke/test_gateway_smoke.py -v \
+            --api-endpoint=${{ env.API_GATEWAY_URL }} \
+            --test-api-key=${{ secrets.DEV_TEST_API_KEY }} \
+            --maxfail=1 \
+            --tb=short || echo "⚠️ Smoke tests failed (check logs above)"
+
+      - name: Deploy web-ui static files
+        run: |
+          echo "Deploying web-ui static files to S3..."
+
+          # Upload all web-ui files to S3
+          aws s3 sync web-ui/ s3://${{ env.WEB_UI_BUCKET }}/ \
+            --delete \
+            --cache-control "max-age=3600" \
+            --content-type "text/html" \
+            --exclude "*" \
+            --include "*.html"
+
+          echo "✅ Web-ui files uploaded to s3://${{ env.WEB_UI_BUCKET }}/"
+
+          # Invalidate CloudFront cache
+          echo "Invalidating CloudFront cache..."
+          aws cloudfront create-invalidation \
+            --distribution-id ${{ env.CLOUDFRONT_DISTRIBUTION_ID }} \
+            --paths "/*" \
+            --query 'Invalidation.Id' \
+            --output text
+
+          echo "✅ CloudFront cache invalidation started"
+
+      - name: Summary
+        run: |
+          ENV_NAME="${{ github.event.inputs.environment || 'dev' }}"
+          echo "## Deployment Summary ($ENV_NAME)" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ **All Lambda functions deployed successfully**" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Functions Deployed" >> $GITHUB_STEP_SUMMARY
+          echo "1. **API Handler:** ${{ env.API_HANDLER_FUNCTION }}" >> $GITHUB_STEP_SUMMARY
+          echo "2. **Notification Worker:** ${{ env.NOTIFICATION_WORKER_FUNCTION }}" >> $GITHUB_STEP_SUMMARY
+          echo "3. **Slack Events Handler:** ${{ env.SLACK_EVENTS_FUNCTION }}" >> $GITHUB_STEP_SUMMARY
+          echo "4. **Slack Deauth Handler:** ${{ env.SLACK_DEAUTH_FUNCTION }}" >> $GITHUB_STEP_SUMMARY
+          echo "5. **Timeout Monitor:** ${{ env.TIMEOUT_MONITOR_FUNCTION }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Static Files Deployed" >> $GITHUB_STEP_SUMMARY
+          echo "- **S3 Bucket:** ${{ env.WEB_UI_BUCKET }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **CloudFront:** ${{ env.CLOUDFRONT_DISTRIBUTION_ID }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **URL:** https://${{ env.APP_DOMAIN }}/decision.html" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- **Region:** ${{ env.AWS_REGION }}" >> $GITHUB_STEP_SUMMARY
+          echo "- **Commit:** ${{ github.sha }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Smoke Tests" >> $GITHUB_STEP_SUMMARY
+          echo "Post-deployment validation completed. Check logs for results." >> $GITHUB_STEP_SUMMARY

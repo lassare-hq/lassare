@@ -1,0 +1,23 @@
+# Lassare SDK copy (created during Docker build in CI)
+# See: .github/workflows/deploy-mcp.yml - copies sdk/python/lassare/
+lassare/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+
+# MCP registry private key (DNS verification)
+mcp-registry-key.pem
+
+# IDE
+.idea/
+.vscode/
+*.swp

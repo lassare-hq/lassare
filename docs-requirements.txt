@@ -1,0 +1,11 @@
+# MkDocs and plugins for building Lassare documentation
+
+# Core
+mkdocs>=1.5.0
+mkdocs-material>=9.5.0
+
+# Plugins
+mkdocs-minify-plugin>=0.7.0
+
+# Optional but recommended
+pymdown-extensions>=10.7.0

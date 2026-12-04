@@ -1,0 +1,50 @@
+# Terraform state files
+*.tfstate
+*.tfstate.backup
+*.tfstate.*.backup
+
+# Crash log files
+crash.log
+crash.*.log
+
+# Terraform lock files (sometimes excluded from repos)
+.terraform.lock.hcl
+
+# Variable files that may contain sensitive data
+*.tfvars
+*.tfvars.json
+
+# Override files (for local development)
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# CLI configuration files
+.terraformrc
+terraform.rc
+
+# Ignore directories
+.terraform/
+.terraform.d/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+
+# IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS files
+.DS_Store
+
+# Log files
+*.log
+
+# Backup files
+*.bak
+*.backup

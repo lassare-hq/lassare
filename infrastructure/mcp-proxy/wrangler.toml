@@ -1,0 +1,33 @@
+name = "mcp-proxy"
+main = "src/index.js"
+compatibility_date = "2024-09-23"
+workers_dev = false
+account_id = "YOUR_CLOUDFLARE_ACCOUNT_ID"
+
+[vars]
+LAMBDA_URL_DEV = "https://YOUR_DEV_FUNCTION_URL.lambda-url.us-east-1.on.aws"
+LAMBDA_URL_PROD = "https://YOUR_PROD_FUNCTION_URL.lambda-url.us-east-1.on.aws"
+
+[[routes]]
+pattern = "mcp-dev.lassare.com/*"
+zone_name = "lassare.com"
+
+[[routes]]
+pattern = "mcp.lassare.com/*"
+zone_name = "lassare.com"
+
+[[routes]]
+pattern = "www.lassare.com/*"
+zone_name = "lassare.com"
+
+[[routes]]
+pattern = "community.lassare.com/*"
+zone_name = "lassare.com"
+
+[[routes]]
+pattern = "docs.lassare.com/*"
+zone_name = "lassare.com"
+
+[[routes]]
+pattern = "status.lassare.com/*"
+zone_name = "lassare.com"
